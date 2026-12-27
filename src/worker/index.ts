@@ -1,0 +1,1388 @@
+import { and, desc, eq, like, or } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/d1";
+import { Hono } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { z } from "zod";
+import { addDaysIso, amountInWords, computeTotals, todayIso } from "../shared/money";
+import type { DocumentTemplate, DocumentType, LineItem } from "../shared/types";
+import {
+  hashPassword,
+  newId,
+  randomToken,
+  sha256Hex,
+  signSessionValue,
+  verifyPassword,
+  verifySessionValue,
+} from "./crypto";
+import { mapBranding, mapClient, mapDocument, mapJob, mapTechnician } from "./db/map";
+import {
+  branding,
+  clients,
+  documents,
+  jobAssignments,
+  jobs,
+  memberships,
+  organizations,
+  sequences,
+  sessions,
+  technicians,
+  users,
+} from "./db/schema";
+import { DEMO_EMAIL, DEMO_ORG_ID, DEMO_USER_ID, ensureHemprodSeed } from "./seed";
+
+type AppEnv = {
+  Bindings: Env;
+  Variables: {
+    userId: string;
+    organizationId: string;
+    role: string;
+  };
+};
+
+const COOKIE = "sl_session";
+const SESSION_DAYS = 14;
+
+const app = new Hono<AppEnv>();
+
+const CONTENT_TYPES: Record<string, string> = {
+  html: "text/html; charset=utf-8",
+  js: "text/javascript; charset=utf-8",
+  mjs: "text/javascript; charset=utf-8",
+  css: "text/css; charset=utf-8",
+  json: "application/json",
+  webmanifest: "application/manifest+json",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  svg: "image/svg+xml",
+  ico: "image/x-icon",
+  woff: "font/woff",
+  woff2: "font/woff2",
+  txt: "text/plain; charset=utf-8",
+  map: "application/json",
+};
+
+// Static assets are served through the Worker so every file carries a correct Content-Type.
+async function serveAsset(request: Request, env: Env): Promise<Response> {
+  const response = await ((env as unknown as { ASSETS: Fetcher }).ASSETS).fetch(request);
+  const url = new URL(request.url);
+  const ext = url.pathname.split(".").pop()?.toLowerCase() ?? "";
+  const isHtml = response.headers.get("Content-Type")?.includes("text/html") || !url.pathname.slice(1).includes(".");
+  const type = CONTENT_TYPES[ext] ?? (isHtml ? CONTENT_TYPES.html : undefined);
+  if (!type || response.status === 304) return response;
+  const headers = new Headers(response.headers);
+  headers.set("Content-Type", type);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+function dbOf(env: Env) {
+  return drizzle(env.DB);
+}
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+function slugify(value: string) {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 40) || "workspace";
+}
+
+function cookieSecure(url: string) {
+  return new URL(url).protocol === "https:";
+}
+
+async function issueSession(
+  c: { env: Env; req: { url: string } },
+  userId: string,
+  organizationId: string,
+) {
+  const db = dbOf(c.env);
+  const token = randomToken();
+  const tokenHash = await sha256Hex(token);
+  const createdAt = nowIso();
+  const expires = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  await db.insert(sessions).values({
+    id: newId("ses"),
+    organizationId,
+    userId,
+    tokenHash,
+    expiresAt: expires,
+    createdAt,
+  });
+  return signSessionValue(token, c.env.SESSION_SECRET);
+}
+
+async function readSession(env: Env, cookieValue: string | undefined) {
+  if (!cookieValue || !env.SESSION_SECRET) return null;
+  const token = await verifySessionValue(cookieValue, env.SESSION_SECRET);
+  if (!token) return null;
+  const db = dbOf(env);
+  const tokenHash = await sha256Hex(token);
+  const row = await db.select().from(sessions).where(eq(sessions.tokenHash, tokenHash)).get();
+  if (!row) return null;
+  if (row.expiresAt < nowIso()) {
+    await db.delete(sessions).where(and(eq(sessions.id, row.id), eq(sessions.organizationId, row.organizationId)));
+    return null;
+  }
+  const membership = await db
+    .select()
+    .from(memberships)
+    .where(and(eq(memberships.userId, row.userId), eq(memberships.organizationId, row.organizationId)))
+    .get();
+  if (!membership) return null;
+  return row;
+}
+
+async function nextCode(env: Env, organizationId: string, kind: string, prefix: string, width: number) {
+  const db = dbOf(env);
+  const current = await db
+    .select()
+    .from(sequences)
+    .where(and(eq(sequences.organizationId, organizationId), eq(sequences.kind, kind)))
+    .get();
+  const next = current?.nextNumber ?? 1;
+  if (current) {
+    await db
+      .update(sequences)
+      .set({ nextNumber: next + 1 })
+      .where(and(eq(sequences.organizationId, organizationId), eq(sequences.kind, kind)));
+  } else {
+    await db.insert(sequences).values({ organizationId, kind, nextNumber: next + 1 });
+  }
+  return `${prefix}-${String(next).padStart(width, "0")}`;
+}
+
+const PREFIX: Record<DocumentType, { kind: string; prefix: string }> = {
+  letterhead: { kind: "letterhead", prefix: "LTR" },
+  quotation: { kind: "quotation", prefix: "QUO" },
+  invoice: { kind: "invoice", prefix: "INV" },
+  job_card: { kind: "job_card", prefix: "JC" },
+  certificate: { kind: "certificate", prefix: "CMP" },
+};
+
+app.use("/api/*", async (c, next) => {
+  const method = c.req.method;
+  if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+    const origin = c.req.header("Origin");
+    if (origin && origin !== new URL(c.req.url).origin) {
+      return c.json({ error: "Invalid origin" }, 403);
+    }
+  }
+  await next();
+});
+
+
+type BrandingRow = typeof branding.$inferSelect;
+
+function logoResponse(row: BrandingRow | undefined, object: R2ObjectBody | null): Response | null {
+  const dataUrl = row?.logoDataUrl;
+  if (dataUrl?.startsWith("data:")) {
+    const [meta, b64] = dataUrl.split(",");
+    const contentType = meta.slice(5).split(";")[0] || "image/png";
+    const binary = atob(b64 ?? "");
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return new Response(bytes, { headers: { "Content-Type": contentType, "Cache-Control": "private, no-cache" } });
+  }
+  if (!object) return null;
+  const headers = new Headers();
+  object.writeHttpMetadata(headers);
+  if (!headers.get("Content-Type")) headers.set("Content-Type", "image/png");
+  headers.set("Cache-Control", "private, no-cache");
+  headers.set("ETag", object.httpEtag);
+  return new Response(object.body, { headers });
+}
+
+async function sessionBranding(env: Env, cookieValue: string | undefined) {
+  const session = await readSession(env, cookieValue);
+  if (!session) return null;
+  const db = dbOf(env);
+  const org = await db.select().from(organizations).where(eq(organizations.id, session.organizationId)).get();
+  const brand = await db.select().from(branding).where(eq(branding.organizationId, session.organizationId)).get();
+  return { session, org, brand };
+}
+
+const DEFAULT_MANIFEST = {
+  id: "/",
+  name: "SiteLedger",
+  short_name: "SiteLedger",
+  description: "Field-service CRM and branded PDF documents for technical contractors.",
+  start_url: "/",
+  scope: "/",
+  display: "standalone",
+  orientation: "portrait-primary",
+  background_color: "#141619",
+  theme_color: "#141619",
+  lang: "en",
+  categories: ["business", "productivity"],
+  icons: [
+    { src: "/brand/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+    { src: "/brand/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+    { src: "/brand/icon-512-maskable.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+  ],
+};
+
+// Dynamic web app manifest: a signed-in business with an uploaded logo gets its own name + logo as the install icon.
+app.get("/manifest.webmanifest", async (c) => {
+  let manifest: Record<string, unknown> = DEFAULT_MANIFEST;
+  try {
+    const found = await sessionBranding(c.env, getCookie(c, COOKIE));
+    const brand = found?.brand;
+    const hasLogo = Boolean(brand && (brand.logoKey || brand.logoDataUrl));
+    if (found && brand && hasLogo) {
+      const name = (brand.companyName || found.org?.name || "SiteLedger").trim() || "SiteLedger";
+      const shortName = name.length > 12 ? name.split(/\s+/)[0].slice(0, 12) : name;
+      const version = encodeURIComponent(brand.logoKey || "inline");
+      manifest = {
+        ...DEFAULT_MANIFEST,
+        id: `/?org=${encodeURIComponent(found.session.organizationId)}`,
+        name,
+        short_name: shortName,
+        icons: [
+          { src: `/api/organization/logo?v=${version}`, sizes: "any", type: "image/png", purpose: "any" },
+          { src: `/api/organization/logo?v=${version}`, sizes: "192x192", type: "image/png", purpose: "any" },
+          { src: `/api/organization/logo?v=${version}`, sizes: "512x512", type: "image/png", purpose: "any" },
+          { src: "/brand/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+          { src: "/brand/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+        ],
+      };
+    }
+  } catch (error) {
+    console.error(JSON.stringify({ message: "manifest lookup failed", error: String(error) }));
+  }
+  return new Response(JSON.stringify(manifest, null, 2), {
+    headers: {
+      "Content-Type": "application/manifest+json",
+      "Cache-Control": "no-cache, private",
+      Vary: "Cookie",
+    },
+  });
+});
+
+app.get("/api/health", async (c) => {
+  try {
+    await c.env.DB.prepare("SELECT 1").first();
+    await ensureHemprodSeed(dbOf(c.env));
+    return c.json({ ok: true, app: "SiteLedger" });
+  } catch (error) {
+    console.error(JSON.stringify({ message: "health failed", error: error instanceof Error ? error.message : String(error) }));
+    return c.json({ ok: false, error: "Database unavailable. Apply D1 migrations first." }, 503);
+  }
+});
+
+const credentialsSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(8),
+  name: z.string().min(2).optional(),
+  companyName: z.string().min(2).optional(),
+});
+
+app.post("/api/auth/signup", async (c) => {
+  const parsed = credentialsSchema.safeParse(await c.req.json());
+  if (!parsed.success || !parsed.data.name || !parsed.data.companyName) {
+    return c.json({ error: "Name, company, email and a password of at least 8 characters are required." }, 400);
+  }
+  const db = dbOf(c.env);
+  const email = parsed.data.email.trim().toLowerCase();
+  const existing = await db.select().from(users).where(eq(users.email, email)).get();
+  if (existing) return c.json({ error: "An account with that email already exists." }, 409);
+
+  const createdAt = nowIso();
+  const userId = newId("usr");
+  const organizationId = newId("org");
+  const slugBase = slugify(parsed.data.companyName);
+  const slug = `${slugBase}-${organizationId.slice(-6)}`;
+
+  await db.insert(users).values({
+    id: userId,
+    email,
+    name: parsed.data.name.trim(),
+    passwordHash: await hashPassword(parsed.data.password),
+    createdAt,
+  });
+  await db.insert(organizations).values({
+    id: organizationId,
+    name: parsed.data.companyName.trim(),
+    slug,
+    onboardingCompleted: false,
+    createdAt,
+  });
+  await db.insert(memberships).values({
+    id: newId("mem"),
+    organizationId,
+    userId,
+    role: "owner",
+    createdAt,
+  });
+  await db.insert(branding).values({
+    organizationId,
+    companyName: parsed.data.companyName.trim(),
+    tagline: "Field service workspace",
+    address: "",
+    phone: "",
+    email,
+    website: "",
+    kraPin: "",
+    vatPercent: 16,
+    currency: "KES",
+    mpesaPaybill: "",
+    mpesaTill: "",
+    bankName: "",
+    bankAccount: "",
+    bankBranch: "",
+    primaryColor: "#141619",
+    accentColor: "#D97706",
+    defaultTemplate: "A",
+  });
+  await db.insert(sequences).values([
+    { organizationId, kind: "job", nextNumber: 1 },
+    { organizationId, kind: "invoice", nextNumber: 1 },
+    { organizationId, kind: "quotation", nextNumber: 1 },
+    { organizationId, kind: "letterhead", nextNumber: 1 },
+    { organizationId, kind: "job_card", nextNumber: 1 },
+    { organizationId, kind: "certificate", nextNumber: 1 },
+  ]);
+
+  const signed = await issueSession(c, userId, organizationId);
+  setCookie(c, COOKIE, signed, {
+    httpOnly: true,
+    path: "/",
+    sameSite: "Lax",
+    secure: cookieSecure(c.req.url),
+    maxAge: SESSION_DAYS * 24 * 60 * 60,
+  });
+  return c.json({ ok: true });
+});
+
+app.post("/api/auth/signin", async (c) => {
+  const parsed = credentialsSchema.safeParse(await c.req.json());
+  if (!parsed.success) return c.json({ error: "Enter a valid email and password." }, 400);
+  await ensureHemprodSeed(dbOf(c.env)).catch(() => undefined);
+  const db = dbOf(c.env);
+  const email = parsed.data.email.trim().toLowerCase();
+  const user = await db.select().from(users).where(eq(users.email, email)).get();
+  if (!user || !(await verifyPassword(parsed.data.password, user.passwordHash))) {
+    return c.json({ error: "Email or password is incorrect." }, 401);
+  }
+  const membership = await db.select().from(memberships).where(eq(memberships.userId, user.id)).get();
+  if (!membership) return c.json({ error: "This account has no workspace." }, 403);
+  const signed = await issueSession(c, user.id, membership.organizationId);
+  setCookie(c, COOKIE, signed, {
+    httpOnly: true,
+    path: "/",
+    sameSite: "Lax",
+    secure: cookieSecure(c.req.url),
+    maxAge: SESSION_DAYS * 24 * 60 * 60,
+  });
+  return c.json({ ok: true });
+});
+
+app.post("/api/auth/demo", async (c) => {
+  const db = dbOf(c.env);
+  await ensureHemprodSeed(db);
+  const user = await db.select().from(users).where(eq(users.email, DEMO_EMAIL)).get();
+  if (!user) return c.json({ error: "Demo workspace is unavailable." }, 500);
+  const signed = await issueSession(c, DEMO_USER_ID, DEMO_ORG_ID);
+  setCookie(c, COOKIE, signed, {
+    httpOnly: true,
+    path: "/",
+    sameSite: "Lax",
+    secure: cookieSecure(c.req.url),
+    maxAge: SESSION_DAYS * 24 * 60 * 60,
+  });
+  return c.json({ ok: true });
+});
+
+app.post("/api/auth/signout", async (c) => {
+  const session = await readSession(c.env, getCookie(c, COOKIE));
+  if (session) {
+    await dbOf(c.env)
+      .delete(sessions)
+      .where(and(eq(sessions.id, session.id), eq(sessions.organizationId, session.organizationId)));
+  }
+  deleteCookie(c, COOKIE, { path: "/" });
+  return c.json({ ok: true });
+});
+
+app.use("/api/*", async (c, next) => {
+  if (c.req.path.startsWith("/api/auth/") || c.req.path === "/api/health") {
+    await next();
+    return;
+  }
+  const session = await readSession(c.env, getCookie(c, COOKIE));
+  if (!session) return c.json({ error: "Sign in required." }, 401);
+  c.set("userId", session.userId);
+  c.set("organizationId", session.organizationId);
+  const membership = await dbOf(c.env)
+    .select()
+    .from(memberships)
+    .where(and(eq(memberships.userId, session.userId), eq(memberships.organizationId, session.organizationId)))
+    .get();
+  c.set("role", membership?.role ?? "member");
+  await next();
+});
+
+app.get("/api/auth/me", async (c) => {
+  const session = await readSession(c.env, getCookie(c, COOKIE));
+  if (!session) return c.json({ error: "Sign in required." }, 401);
+  const db = dbOf(c.env);
+  const user = await db.select().from(users).where(eq(users.id, session.userId)).get();
+  if (!user) return c.json({ error: "Sign in required." }, 401);
+  const memberRows = await db.select().from(memberships).where(eq(memberships.userId, user.id));
+  const workspaces = [];
+  for (const member of memberRows) {
+    const org = await db.select().from(organizations).where(eq(organizations.id, member.organizationId)).get();
+    if (org) {
+      workspaces.push({
+        id: org.id,
+        name: org.name,
+        slug: org.slug,
+        role: member.role,
+        onboardingCompleted: Boolean(org.onboardingCompleted),
+      });
+    }
+  }
+  const currentOrg = await db.select().from(organizations).where(eq(organizations.id, session.organizationId)).get();
+  const brand = await db.select().from(branding).where(eq(branding.organizationId, session.organizationId)).get();
+  return c.json({
+    user: { id: user.id, email: user.email, name: user.name },
+    organizationId: session.organizationId,
+    onboardingCompleted: Boolean(currentOrg?.onboardingCompleted),
+    workspaces,
+    branding: brand ? mapBranding(brand) : null,
+  });
+});
+
+app.get("/api/onboarding", async (c) => {
+  const orgId = c.get("organizationId");
+  const db = dbOf(c.env);
+  const org = await db.select().from(organizations).where(eq(organizations.id, orgId)).get();
+  if (!org) return c.json({ error: "Workspace not found." }, 404);
+  const brand = await db.select().from(branding).where(eq(branding.organizationId, orgId)).get();
+  return c.json({
+    onboardingCompleted: Boolean(org.onboardingCompleted),
+    branding: brand ? mapBranding(brand) : null,
+  });
+});
+
+app.post("/api/onboarding/complete", async (c) => {
+  const orgId = c.get("organizationId");
+  const db = dbOf(c.env);
+  const org = await db.select().from(organizations).where(eq(organizations.id, orgId)).get();
+  if (!org) return c.json({ error: "Workspace not found." }, 404);
+  await db.update(organizations).set({ onboardingCompleted: true }).where(eq(organizations.id, orgId));
+  return c.json({ ok: true, onboardingCompleted: true });
+});
+
+app.post("/api/onboarding/replay", async (c) => {
+  const orgId = c.get("organizationId");
+  const db = dbOf(c.env);
+  const org = await db.select().from(organizations).where(eq(organizations.id, orgId)).get();
+  if (!org) return c.json({ error: "Workspace not found." }, 404);
+  await db.update(organizations).set({ onboardingCompleted: false }).where(eq(organizations.id, orgId));
+  return c.json({ ok: true, onboardingCompleted: false });
+});
+
+app.post("/api/auth/switch", async (c) => {
+  const session = await readSession(c.env, getCookie(c, COOKIE));
+  if (!session) return c.json({ error: "Sign in required." }, 401);
+  const body = z.object({ organizationId: z.string() }).safeParse(await c.req.json());
+  if (!body.success) return c.json({ error: "Workspace is required." }, 400);
+  const membership = await dbOf(c.env)
+    .select()
+    .from(memberships)
+    .where(and(eq(memberships.userId, session.userId), eq(memberships.organizationId, body.data.organizationId)))
+    .get();
+  if (!membership) return c.json({ error: "You do not belong to that workspace." }, 403);
+  await dbOf(c.env)
+    .update(sessions)
+    .set({ organizationId: body.data.organizationId })
+    .where(and(eq(sessions.id, session.id), eq(sessions.userId, session.userId)));
+  return c.json({ ok: true });
+});
+
+app.get("/api/dashboard", async (c) => {
+  const org = c.get("organizationId");
+  const db = dbOf(c.env);
+  const jobRows = await db.select().from(jobs).where(eq(jobs.organizationId, org)).orderBy(desc(jobs.updatedAt));
+  const docRows = await db.select().from(documents).where(eq(documents.organizationId, org)).orderBy(desc(documents.updatedAt));
+  const activeJobs = jobRows.filter((job) => job.status === "in_progress").length;
+  const unpaidInvoicesCents = docRows
+    .filter((doc) => doc.type === "invoice" && doc.status !== "paid")
+    .reduce((sum, doc) => sum + doc.totalCents, 0);
+  const pendingQuotations = docRows.filter((doc) => doc.type === "quotation" && doc.status !== "approved" && doc.status !== "paid").length;
+  return c.json({
+    activeJobs,
+    unpaidInvoicesCents,
+    pendingQuotations,
+    recentJobs: jobRows.slice(0, 6).map((row) => mapJob(row)),
+    recentDocuments: docRows.slice(0, 6).map((row) => mapDocument(row)),
+  });
+});
+
+app.get("/api/clients", async (c) => {
+  const org = c.get("organizationId");
+  const q = c.req.query("q")?.trim();
+  const db = dbOf(c.env);
+  const rows = q
+    ? await db
+        .select()
+        .from(clients)
+        .where(
+          and(
+            eq(clients.organizationId, org),
+            or(like(clients.companyName, `%${q}%`), like(clients.contactPerson, `%${q}%`), like(clients.email, `%${q}%`)),
+          ),
+        )
+        .orderBy(clients.companyName)
+    : await db.select().from(clients).where(eq(clients.organizationId, org)).orderBy(clients.companyName);
+  return c.json(rows.map(mapClient));
+});
+
+const clientSchema = z.object({
+  companyName: z.string().min(2),
+  contactPerson: z.string().optional().default(""),
+  phone: z.string().optional().default(""),
+  email: z.string().optional().default(""),
+  address: z.string().optional().default(""),
+  kraPin: z.string().optional().default(""),
+  notes: z.string().optional().default(""),
+});
+
+app.post("/api/clients", async (c) => {
+  const parsed = clientSchema.safeParse(await c.req.json());
+  if (!parsed.success) return c.json({ error: "Company name is required." }, 400);
+  const stamp = nowIso();
+  const row = {
+    id: newId("cli"),
+    organizationId: c.get("organizationId"),
+    ...parsed.data,
+    createdAt: stamp,
+    updatedAt: stamp,
+  };
+  await dbOf(c.env).insert(clients).values(row);
+  return c.json(mapClient(row), 201);
+});
+
+app.get("/api/clients/:id", async (c) => {
+  const org = c.get("organizationId");
+  const db = dbOf(c.env);
+  const row = await db
+    .select()
+    .from(clients)
+    .where(and(eq(clients.id, c.req.param("id")), eq(clients.organizationId, org)))
+    .get();
+  if (!row) return c.json({ error: "Client not found." }, 404);
+  const jobRows = await db
+    .select()
+    .from(jobs)
+    .where(and(eq(jobs.organizationId, org), eq(jobs.clientId, row.id)))
+    .orderBy(desc(jobs.updatedAt));
+  const docRows = await db
+    .select()
+    .from(documents)
+    .where(and(eq(documents.organizationId, org), eq(documents.clientId, row.id)));
+  const totalBilledCents = docRows.filter((doc) => doc.type === "invoice").reduce((sum, doc) => sum + doc.totalCents, 0);
+  return c.json({ client: mapClient(row), jobs: jobRows.map((job) => mapJob(job)), totalBilledCents });
+});
+
+app.patch("/api/clients/:id", async (c) => {
+  const org = c.get("organizationId");
+  const parsed = clientSchema.partial().safeParse(await c.req.json());
+  if (!parsed.success) return c.json({ error: "Invalid client payload." }, 400);
+  const db = dbOf(c.env);
+  const existing = await db
+    .select()
+    .from(clients)
+    .where(and(eq(clients.id, c.req.param("id")), eq(clients.organizationId, org)))
+    .get();
+  if (!existing) return c.json({ error: "Client not found." }, 404);
+  await db
+    .update(clients)
+    .set({ ...parsed.data, updatedAt: nowIso() })
+    .where(and(eq(clients.id, existing.id), eq(clients.organizationId, org)));
+  const updated = await db
+    .select()
+    .from(clients)
+    .where(and(eq(clients.id, existing.id), eq(clients.organizationId, org)))
+    .get();
+  return c.json(mapClient(updated!));
+});
+
+app.delete("/api/clients/:id", async (c) => {
+  const org = c.get("organizationId");
+  const db = dbOf(c.env);
+  const existing = await db
+    .select()
+    .from(clients)
+    .where(and(eq(clients.id, c.req.param("id")), eq(clients.organizationId, org)))
+    .get();
+  if (!existing) return c.json({ error: "Client not found." }, 404);
+  await db.delete(clients).where(and(eq(clients.id, existing.id), eq(clients.organizationId, org)));
+  return c.json({ ok: true });
+});
+
+app.get("/api/technicians", async (c) => {
+  const rows = await dbOf(c.env)
+    .select()
+    .from(technicians)
+    .where(eq(technicians.organizationId, c.get("organizationId")))
+    .orderBy(technicians.name);
+  return c.json(rows.map(mapTechnician));
+});
+
+const technicianSchema = z.object({
+  name: z.string().min(2),
+  trade: z.string().min(2),
+  phone: z.string().optional().default(""),
+  rateKes: z.number().int().nonnegative().optional().default(0),
+  rateUnit: z.enum(["daily", "job"]).optional().default("daily"),
+  availability: z.enum(["available", "on_site", "off_duty"]).optional().default("available"),
+  notes: z.string().optional().default(""),
+});
+
+app.post("/api/technicians", async (c) => {
+  const parsed = technicianSchema.safeParse(await c.req.json());
+  if (!parsed.success) return c.json({ error: "Name and trade are required." }, 400);
+  const stamp = nowIso();
+  const row = {
+    id: newId("tec"),
+    organizationId: c.get("organizationId"),
+    ...parsed.data,
+    createdAt: stamp,
+    updatedAt: stamp,
+  };
+  await dbOf(c.env).insert(technicians).values(row);
+  return c.json(mapTechnician(row), 201);
+});
+
+app.patch("/api/technicians/:id", async (c) => {
+  const org = c.get("organizationId");
+  const parsed = technicianSchema.partial().safeParse(await c.req.json());
+  if (!parsed.success) return c.json({ error: "Invalid technician payload." }, 400);
+  const db = dbOf(c.env);
+  const existing = await db
+    .select()
+    .from(technicians)
+    .where(and(eq(technicians.id, c.req.param("id")), eq(technicians.organizationId, org)))
+    .get();
+  if (!existing) return c.json({ error: "Technician not found." }, 404);
+  await db
+    .update(technicians)
+    .set({ ...parsed.data, updatedAt: nowIso() })
+    .where(and(eq(technicians.id, existing.id), eq(technicians.organizationId, org)));
+  const updated = await db
+    .select()
+    .from(technicians)
+    .where(and(eq(technicians.id, existing.id), eq(technicians.organizationId, org)))
+    .get();
+  return c.json(mapTechnician(updated!));
+});
+
+app.delete("/api/technicians/:id", async (c) => {
+  const org = c.get("organizationId");
+  const db = dbOf(c.env);
+  const existing = await db
+    .select()
+    .from(technicians)
+    .where(and(eq(technicians.id, c.req.param("id")), eq(technicians.organizationId, org)))
+    .get();
+  if (!existing) return c.json({ error: "Technician not found." }, 404);
+  await db.delete(jobAssignments).where(and(eq(jobAssignments.technicianId, existing.id), eq(jobAssignments.organizationId, org)));
+  await db.delete(technicians).where(and(eq(technicians.id, existing.id), eq(technicians.organizationId, org)));
+  return c.json({ ok: true });
+});
+
+async function hydrateJob(env: Env, organizationId: string, jobId: string) {
+  const db = dbOf(env);
+  const row = await db
+    .select()
+    .from(jobs)
+    .where(and(eq(jobs.id, jobId), eq(jobs.organizationId, organizationId)))
+    .get();
+  if (!row) return null;
+  const client = row.clientId
+    ? await db
+        .select()
+        .from(clients)
+        .where(and(eq(clients.id, row.clientId), eq(clients.organizationId, organizationId)))
+        .get()
+    : null;
+  const assignmentRows = await db
+    .select()
+    .from(jobAssignments)
+    .where(and(eq(jobAssignments.jobId, row.id), eq(jobAssignments.organizationId, organizationId)));
+  const techRows = [];
+  for (const assignment of assignmentRows) {
+    const tech = await db
+      .select()
+      .from(technicians)
+      .where(and(eq(technicians.id, assignment.technicianId), eq(technicians.organizationId, organizationId)))
+      .get();
+    if (tech) techRows.push(mapTechnician(tech));
+  }
+  const docRows = await db
+    .select()
+    .from(documents)
+    .where(and(eq(documents.jobId, row.id), eq(documents.organizationId, organizationId)))
+    .orderBy(desc(documents.updatedAt));
+  return mapJob(row, {
+    client: client ? mapClient(client) : null,
+    technicians: techRows,
+    documents: docRows.map((doc) => mapDocument(doc)),
+  });
+}
+
+app.get("/api/jobs", async (c) => {
+  const org = c.get("organizationId");
+  const status = c.req.query("status");
+  const q = c.req.query("q")?.trim();
+  const db = dbOf(c.env);
+  let rows = await db.select().from(jobs).where(eq(jobs.organizationId, org)).orderBy(desc(jobs.updatedAt));
+  if (status) rows = rows.filter((row) => row.status === status);
+  if (q) {
+    const needle = q.toLowerCase();
+    rows = rows.filter((row) => row.code.toLowerCase().includes(needle) || row.title.toLowerCase().includes(needle));
+  }
+  const hydrated = [];
+  for (const row of rows) {
+    const job = await hydrateJob(c.env, org, row.id);
+    if (job) hydrated.push(job);
+  }
+  return c.json(hydrated);
+});
+
+const jobSchema = z.object({
+  title: z.string().min(2),
+  clientId: z.string().nullable().optional(),
+  status: z.enum(["lead", "quoted", "in_progress", "completed", "paid"]).optional().default("lead"),
+  siteAddress: z.string().optional().default(""),
+  siteNotes: z.string().optional().default(""),
+  summary: z.string().optional().default(""),
+  priority: z.enum(["low", "normal", "high"]).optional().default("normal"),
+});
+
+app.post("/api/jobs", async (c) => {
+  const parsed = jobSchema.safeParse(await c.req.json());
+  if (!parsed.success) return c.json({ error: "Job title is required." }, 400);
+  const org = c.get("organizationId");
+  if (parsed.data.clientId) {
+    const client = await dbOf(c.env)
+      .select()
+      .from(clients)
+      .where(and(eq(clients.id, parsed.data.clientId), eq(clients.organizationId, org)))
+      .get();
+    if (!client) return c.json({ error: "Client not found in this workspace." }, 400);
+  }
+  const stamp = nowIso();
+  const id = newId("job");
+  const code = await nextCode(c.env, org, "job", "JOB", 3);
+  await dbOf(c.env).insert(jobs).values({
+    id,
+    organizationId: org,
+    code,
+    title: parsed.data.title,
+    clientId: parsed.data.clientId ?? null,
+    status: parsed.data.status,
+    siteAddress: parsed.data.siteAddress,
+    siteNotes: parsed.data.siteNotes,
+    summary: parsed.data.summary,
+    priority: parsed.data.priority,
+    createdAt: stamp,
+    updatedAt: stamp,
+  });
+  return c.json(await hydrateJob(c.env, org, id), 201);
+});
+
+app.get("/api/jobs/:id", async (c) => {
+  const job = await hydrateJob(c.env, c.get("organizationId"), c.req.param("id"));
+  if (!job) return c.json({ error: "Job not found." }, 404);
+  return c.json(job);
+});
+
+app.patch("/api/jobs/:id", async (c) => {
+  const org = c.get("organizationId");
+  const parsed = jobSchema.partial().safeParse(await c.req.json());
+  if (!parsed.success) return c.json({ error: "Invalid job payload." }, 400);
+  const db = dbOf(c.env);
+  const existing = await db
+    .select()
+    .from(jobs)
+    .where(and(eq(jobs.id, c.req.param("id")), eq(jobs.organizationId, org)))
+    .get();
+  if (!existing) return c.json({ error: "Job not found." }, 404);
+  if (parsed.data.clientId) {
+    const client = await db
+      .select()
+      .from(clients)
+      .where(and(eq(clients.id, parsed.data.clientId), eq(clients.organizationId, org)))
+      .get();
+    if (!client) return c.json({ error: "Client not found in this workspace." }, 400);
+  }
+  await db
+    .update(jobs)
+    .set({ ...parsed.data, updatedAt: nowIso() })
+    .where(and(eq(jobs.id, existing.id), eq(jobs.organizationId, org)));
+  return c.json(await hydrateJob(c.env, org, existing.id));
+});
+
+app.delete("/api/jobs/:id", async (c) => {
+  const org = c.get("organizationId");
+  const db = dbOf(c.env);
+  const existing = await db
+    .select()
+    .from(jobs)
+    .where(and(eq(jobs.id, c.req.param("id")), eq(jobs.organizationId, org)))
+    .get();
+  if (!existing) return c.json({ error: "Job not found." }, 404);
+  await db.delete(jobAssignments).where(and(eq(jobAssignments.jobId, existing.id), eq(jobAssignments.organizationId, org)));
+  await db.delete(jobs).where(and(eq(jobs.id, existing.id), eq(jobs.organizationId, org)));
+  return c.json({ ok: true });
+});
+
+app.post("/api/jobs/:id/assign", async (c) => {
+  const org = c.get("organizationId");
+  const body = z.object({ technicianId: z.string() }).safeParse(await c.req.json());
+  if (!body.success) return c.json({ error: "Technician is required." }, 400);
+  const db = dbOf(c.env);
+  const job = await db
+    .select()
+    .from(jobs)
+    .where(and(eq(jobs.id, c.req.param("id")), eq(jobs.organizationId, org)))
+    .get();
+  if (!job) return c.json({ error: "Job not found." }, 404);
+  const tech = await db
+    .select()
+    .from(technicians)
+    .where(and(eq(technicians.id, body.data.technicianId), eq(technicians.organizationId, org)))
+    .get();
+  if (!tech) return c.json({ error: "Technician not found." }, 404);
+  const existing = await db
+    .select()
+    .from(jobAssignments)
+    .where(
+      and(
+        eq(jobAssignments.jobId, job.id),
+        eq(jobAssignments.technicianId, tech.id),
+        eq(jobAssignments.organizationId, org),
+      ),
+    )
+    .get();
+  if (!existing) {
+    await db.insert(jobAssignments).values({
+      id: newId("asg"),
+      organizationId: org,
+      jobId: job.id,
+      technicianId: tech.id,
+      createdAt: nowIso(),
+    });
+    await db
+      .update(technicians)
+      .set({ availability: "on_site", updatedAt: nowIso() })
+      .where(and(eq(technicians.id, tech.id), eq(technicians.organizationId, org)));
+  }
+  return c.json(await hydrateJob(c.env, org, job.id));
+});
+
+app.delete("/api/jobs/:id/assign/:technicianId", async (c) => {
+  const org = c.get("organizationId");
+  const db = dbOf(c.env);
+  const job = await db
+    .select()
+    .from(jobs)
+    .where(and(eq(jobs.id, c.req.param("id")), eq(jobs.organizationId, org)))
+    .get();
+  if (!job) return c.json({ error: "Job not found." }, 404);
+  await db
+    .delete(jobAssignments)
+    .where(
+      and(
+        eq(jobAssignments.jobId, job.id),
+        eq(jobAssignments.technicianId, c.req.param("technicianId")),
+        eq(jobAssignments.organizationId, org),
+      ),
+    );
+  return c.json(await hydrateJob(c.env, org, job.id));
+});
+
+const lineItemSchema = z.object({
+  id: z.string(),
+  description: z.string(),
+  qty: z.number(),
+  unit: z.string(),
+  rateCents: z.number().int(),
+});
+
+const documentSchema = z.object({
+  type: z.enum(["letterhead", "quotation", "invoice", "job_card", "certificate"]),
+  template: z.enum(["A", "B", "C", "D", "E"]).optional(),
+  status: z.enum(["draft", "sent", "approved", "paid", "overdue"]).optional(),
+  jobId: z.string().nullable().optional(),
+  clientId: z.string().nullable().optional(),
+  title: z.string().optional(),
+  issueDate: z.string().optional(),
+  dueDate: z.string().nullable().optional(),
+  validityDate: z.string().nullable().optional(),
+  invoiceKind: z.enum(["tax", "proforma"]).nullable().optional(),
+  letterheadMode: z.enum(["letter", "blank"]).optional(),
+  vatEnabled: z.boolean().optional(),
+  vatPercent: z.number().optional(),
+  discountCents: z.number().int().optional(),
+  notes: z.string().optional(),
+  terms: z.string().optional(),
+  body: z.string().optional(),
+  recipientName: z.string().optional(),
+  recipientAddress: z.string().optional(),
+  reference: z.string().optional(),
+  subject: z.string().optional(),
+  signatoryName: z.string().optional(),
+  signatoryTitle: z.string().optional(),
+  workCompleted: z.string().optional(),
+  technicianLead: z.string().optional(),
+  clientRepresentative: z.string().optional(),
+  lineItems: z.array(lineItemSchema).optional(),
+});
+
+async function assertOwnedRefs(env: Env, organizationId: string, jobId?: string | null, clientId?: string | null) {
+  const db = dbOf(env);
+  if (jobId) {
+    const job = await db
+      .select()
+      .from(jobs)
+      .where(and(eq(jobs.id, jobId), eq(jobs.organizationId, organizationId)))
+      .get();
+    if (!job) return "Job not found in this workspace.";
+  }
+  if (clientId) {
+    const client = await db
+      .select()
+      .from(clients)
+      .where(and(eq(clients.id, clientId), eq(clients.organizationId, organizationId)))
+      .get();
+    if (!client) return "Client not found in this workspace.";
+  }
+  return null;
+}
+
+function totalsFrom(items: LineItem[], vatEnabled: boolean, vatPercent: number, discountCents: number, currency: string) {
+  const totals = computeTotals(items, vatEnabled, vatPercent, discountCents);
+  return { ...totals, amountInWords: amountInWords(totals.totalCents, currency) };
+}
+
+app.get("/api/documents", async (c) => {
+  const org = c.get("organizationId");
+  const type = c.req.query("type");
+  const status = c.req.query("status");
+  const q = c.req.query("q")?.trim().toLowerCase();
+  let rows = await dbOf(c.env).select().from(documents).where(eq(documents.organizationId, org)).orderBy(desc(documents.updatedAt));
+  if (type) rows = rows.filter((row) => row.type === type);
+  if (status) rows = rows.filter((row) => row.status === status);
+  if (q) rows = rows.filter((row) => row.number.toLowerCase().includes(q) || row.title.toLowerCase().includes(q));
+  return c.json(rows.map((row) => mapDocument(row)));
+});
+
+app.post("/api/documents", async (c) => {
+  const parsed = documentSchema.safeParse(await c.req.json());
+  if (!parsed.success) return c.json({ error: "Document type is required." }, 400);
+  const org = c.get("organizationId");
+  const refError = await assertOwnedRefs(c.env, org, parsed.data.jobId, parsed.data.clientId);
+  if (refError) return c.json({ error: refError }, 400);
+  const db = dbOf(c.env);
+  const brand = await db.select().from(branding).where(eq(branding.organizationId, org)).get();
+  const type = parsed.data.type;
+  const meta = PREFIX[type];
+  const number = await nextCode(c.env, org, meta.kind, meta.prefix, 4);
+  const items = parsed.data.lineItems ?? [];
+  const vatEnabled = parsed.data.vatEnabled ?? (type === "invoice" || type === "quotation");
+  const vatPercent = parsed.data.vatPercent ?? brand?.vatPercent ?? 16;
+  const discountCents = parsed.data.discountCents ?? 0;
+  const totals = totalsFrom(items, vatEnabled, vatPercent, discountCents, brand?.currency ?? "KES");
+  const stamp = nowIso();
+  const issueDate = parsed.data.issueDate ?? todayIso();
+  const id = newId("doc");
+  await db.insert(documents).values({
+    id,
+    organizationId: org,
+    number,
+    type,
+    template: (parsed.data.template ?? brand?.defaultTemplate ?? "A") as DocumentTemplate,
+    status: parsed.data.status ?? "draft",
+    jobId: parsed.data.jobId ?? null,
+    clientId: parsed.data.clientId ?? null,
+    title: parsed.data.title ?? number,
+    issueDate,
+    dueDate: parsed.data.dueDate ?? (type === "invoice" ? addDaysIso(issueDate, 14) : null),
+    validityDate: parsed.data.validityDate ?? (type === "quotation" ? addDaysIso(issueDate, 30) : null),
+    invoiceKind: parsed.data.invoiceKind ?? (type === "invoice" ? "tax" : null),
+    letterheadMode: parsed.data.letterheadMode ?? "letter",
+    vatEnabled: vatEnabled ? 1 : 0,
+    vatPercent,
+    discountCents: totals.discountCents,
+    subtotalCents: totals.subtotalCents,
+    vatCents: totals.vatCents,
+    totalCents: totals.totalCents,
+    amountInWords: totals.amountInWords,
+    notes: parsed.data.notes ?? "",
+    terms: parsed.data.terms ?? "",
+    body: parsed.data.body ?? "",
+    recipientName: parsed.data.recipientName ?? "",
+    recipientAddress: parsed.data.recipientAddress ?? "",
+    reference: parsed.data.reference ?? "",
+    subject: parsed.data.subject ?? "",
+    signatoryName: parsed.data.signatoryName ?? "",
+    signatoryTitle: parsed.data.signatoryTitle ?? "",
+    workCompleted: parsed.data.workCompleted ?? "",
+    technicianLead: parsed.data.technicianLead ?? "",
+    clientRepresentative: parsed.data.clientRepresentative ?? "",
+    lineItems: JSON.stringify(items),
+    createdAt: stamp,
+    updatedAt: stamp,
+  });
+  const created = await db
+    .select()
+    .from(documents)
+    .where(and(eq(documents.id, id), eq(documents.organizationId, org)))
+    .get();
+  return c.json(mapDocument(created!), 201);
+});
+
+app.get("/api/documents/:id", async (c) => {
+  const org = c.get("organizationId");
+  const db = dbOf(c.env);
+  const row = await db
+    .select()
+    .from(documents)
+    .where(and(eq(documents.id, c.req.param("id")), eq(documents.organizationId, org)))
+    .get();
+  if (!row) return c.json({ error: "Document not found." }, 404);
+  const client = row.clientId
+    ? await db
+        .select()
+        .from(clients)
+        .where(and(eq(clients.id, row.clientId), eq(clients.organizationId, org)))
+        .get()
+    : null;
+  const job = row.jobId
+    ? await db
+        .select()
+        .from(jobs)
+        .where(and(eq(jobs.id, row.jobId), eq(jobs.organizationId, org)))
+        .get()
+    : null;
+  return c.json(mapDocument(row, { client: client ? mapClient(client) : null, job: job ? mapJob(job) : null }));
+});
+
+app.patch("/api/documents/:id", async (c) => {
+  const org = c.get("organizationId");
+  const parsed = documentSchema.partial().safeParse(await c.req.json());
+  if (!parsed.success) return c.json({ error: "Invalid document payload." }, 400);
+  const db = dbOf(c.env);
+  const existing = await db
+    .select()
+    .from(documents)
+    .where(and(eq(documents.id, c.req.param("id")), eq(documents.organizationId, org)))
+    .get();
+  if (!existing) return c.json({ error: "Document not found." }, 404);
+  const refError = await assertOwnedRefs(c.env, org, parsed.data.jobId, parsed.data.clientId);
+  if (refError) return c.json({ error: refError }, 400);
+  const brand = await db.select().from(branding).where(eq(branding.organizationId, org)).get();
+  const items = parsed.data.lineItems ?? (JSON.parse(existing.lineItems) as LineItem[]);
+  const vatEnabled = parsed.data.vatEnabled ?? Boolean(existing.vatEnabled);
+  const vatPercent = parsed.data.vatPercent ?? existing.vatPercent;
+  const discountCents = parsed.data.discountCents ?? existing.discountCents;
+  const totals = totalsFrom(items, vatEnabled, vatPercent, discountCents, brand?.currency ?? "KES");
+  await db
+    .update(documents)
+    .set({
+      template: parsed.data.template ?? existing.template,
+      status: parsed.data.status ?? existing.status,
+      jobId: parsed.data.jobId === undefined ? existing.jobId : parsed.data.jobId,
+      clientId: parsed.data.clientId === undefined ? existing.clientId : parsed.data.clientId,
+      title: parsed.data.title ?? existing.title,
+      issueDate: parsed.data.issueDate ?? existing.issueDate,
+      dueDate: parsed.data.dueDate === undefined ? existing.dueDate : parsed.data.dueDate,
+      validityDate: parsed.data.validityDate === undefined ? existing.validityDate : parsed.data.validityDate,
+      invoiceKind: parsed.data.invoiceKind === undefined ? existing.invoiceKind : parsed.data.invoiceKind,
+      letterheadMode: parsed.data.letterheadMode ?? existing.letterheadMode,
+      vatEnabled: vatEnabled ? 1 : 0,
+      vatPercent,
+      discountCents: totals.discountCents,
+      subtotalCents: totals.subtotalCents,
+      vatCents: totals.vatCents,
+      totalCents: totals.totalCents,
+      amountInWords: totals.amountInWords,
+      notes: parsed.data.notes ?? existing.notes,
+      terms: parsed.data.terms ?? existing.terms,
+      body: parsed.data.body ?? existing.body,
+      recipientName: parsed.data.recipientName ?? existing.recipientName,
+      recipientAddress: parsed.data.recipientAddress ?? existing.recipientAddress,
+      reference: parsed.data.reference ?? existing.reference,
+      subject: parsed.data.subject ?? existing.subject,
+      signatoryName: parsed.data.signatoryName ?? existing.signatoryName,
+      signatoryTitle: parsed.data.signatoryTitle ?? existing.signatoryTitle,
+      workCompleted: parsed.data.workCompleted ?? existing.workCompleted,
+      technicianLead: parsed.data.technicianLead ?? existing.technicianLead,
+      clientRepresentative: parsed.data.clientRepresentative ?? existing.clientRepresentative,
+      lineItems: JSON.stringify(items),
+      updatedAt: nowIso(),
+    })
+    .where(and(eq(documents.id, existing.id), eq(documents.organizationId, org)));
+  const updated = await db
+    .select()
+    .from(documents)
+    .where(and(eq(documents.id, existing.id), eq(documents.organizationId, org)))
+    .get();
+  return c.json(mapDocument(updated!));
+});
+
+app.delete("/api/documents/:id", async (c) => {
+  const org = c.get("organizationId");
+  const db = dbOf(c.env);
+  const existing = await db
+    .select()
+    .from(documents)
+    .where(and(eq(documents.id, c.req.param("id")), eq(documents.organizationId, org)))
+    .get();
+  if (!existing) return c.json({ error: "Document not found." }, 404);
+  await db.delete(documents).where(and(eq(documents.id, existing.id), eq(documents.organizationId, org)));
+  return c.json({ ok: true });
+});
+
+app.post("/api/documents/:id/duplicate", async (c) => {
+  const org = c.get("organizationId");
+  const db = dbOf(c.env);
+  const existing = await db
+    .select()
+    .from(documents)
+    .where(and(eq(documents.id, c.req.param("id")), eq(documents.organizationId, org)))
+    .get();
+  if (!existing) return c.json({ error: "Document not found." }, 404);
+  const type = existing.type as DocumentType;
+  const meta = PREFIX[type];
+  const number = await nextCode(c.env, org, meta.kind, meta.prefix, 4);
+  const stamp = nowIso();
+  const id = newId("doc");
+  await db.insert(documents).values({
+    ...existing,
+    id,
+    number,
+    status: "draft",
+    title: `${existing.title} (copy)`,
+    createdAt: stamp,
+    updatedAt: stamp,
+  });
+  const created = await db
+    .select()
+    .from(documents)
+    .where(and(eq(documents.id, id), eq(documents.organizationId, org)))
+    .get();
+  return c.json(mapDocument(created!), 201);
+});
+
+app.post("/api/documents/:id/convert", async (c) => {
+  const org = c.get("organizationId");
+  const db = dbOf(c.env);
+  const existing = await db
+    .select()
+    .from(documents)
+    .where(and(eq(documents.id, c.req.param("id")), eq(documents.organizationId, org)))
+    .get();
+  if (!existing) return c.json({ error: "Document not found." }, 404);
+  if (existing.type !== "quotation") return c.json({ error: "Only quotations can be converted to invoices." }, 400);
+  const number = await nextCode(c.env, org, "invoice", "INV", 4);
+  const stamp = nowIso();
+  const issueDate = todayIso();
+  const id = newId("doc");
+  await db.insert(documents).values({
+    ...existing,
+    id,
+    number,
+    type: "invoice",
+    status: "draft",
+    invoiceKind: "tax",
+    title: existing.title.replace(/quotation/i, "Invoice") || `Invoice ${number}`,
+    issueDate,
+    dueDate: addDaysIso(issueDate, 14),
+    validityDate: null,
+    createdAt: stamp,
+    updatedAt: stamp,
+  });
+  if (existing.jobId) {
+    await db
+      .update(jobs)
+      .set({ status: "in_progress", updatedAt: stamp })
+      .where(and(eq(jobs.id, existing.jobId), eq(jobs.organizationId, org)));
+  }
+  const created = await db
+    .select()
+    .from(documents)
+    .where(and(eq(documents.id, id), eq(documents.organizationId, org)))
+    .get();
+  return c.json(mapDocument(created!), 201);
+});
+
+app.get("/api/branding", async (c) => {
+  const row = await dbOf(c.env).select().from(branding).where(eq(branding.organizationId, c.get("organizationId"))).get();
+  if (!row) return c.json({ error: "Branding not found." }, 404);
+  return c.json(mapBranding(row));
+});
+
+const brandingSchema = z.object({
+  companyName: z.string().min(2).optional(),
+  tagline: z.string().optional(),
+  address: z.string().optional(),
+  phone: z.string().optional(),
+  email: z.string().optional(),
+  website: z.string().optional(),
+  kraPin: z.string().optional(),
+  vatPercent: z.number().optional(),
+  currency: z.string().optional(),
+  mpesaPaybill: z.string().optional(),
+  mpesaTill: z.string().optional(),
+  bankName: z.string().optional(),
+  bankAccount: z.string().optional(),
+  bankBranch: z.string().optional(),
+  primaryColor: z.string().optional(),
+  accentColor: z.string().optional(),
+  defaultTemplate: z.enum(["A", "B", "C", "D", "E"]).optional(),
+  logoDataUrl: z.string().nullable().optional(),
+  stampDataUrl: z.string().nullable().optional(),
+  signatureDataUrl: z.string().nullable().optional(),
+});
+
+app.patch("/api/branding", async (c) => {
+  const org = c.get("organizationId");
+  const parsed = brandingSchema.safeParse(await c.req.json());
+  if (!parsed.success) return c.json({ error: "Invalid branding payload." }, 400);
+  const db = dbOf(c.env);
+  const existing = await db.select().from(branding).where(eq(branding.organizationId, org)).get();
+  if (!existing) return c.json({ error: "Branding not found." }, 404);
+  await db.update(branding).set(parsed.data).where(eq(branding.organizationId, org));
+  if (parsed.data.companyName) {
+    await db.update(organizations).set({ name: parsed.data.companyName }).where(eq(organizations.id, org));
+  }
+  const updated = await db.select().from(branding).where(eq(branding.organizationId, org)).get();
+  return c.json(mapBranding(updated!));
+});
+
+app.post("/api/branding/upload", async (c) => {
+  const org = c.get("organizationId");
+  const form = await c.req.formData();
+  const kind = String(form.get("kind") ?? "");
+  const file = form.get("file");
+  if (!["logo", "stamp", "signature"].includes(kind) || !(file instanceof File)) {
+    return c.json({ error: "Upload a logo, stamp or signature image." }, 400);
+  }
+  if (file.size > 1_500_000) return c.json({ error: "Image must be under 1.5 MB." }, 400);
+  const db = dbOf(c.env);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const key = `${org}/${kind}`;
+  let storedInR2 = false;
+  try {
+    if (c.env.UPLOADS) {
+      await c.env.UPLOADS.put(key, bytes, { httpMetadata: { contentType: file.type || "image/png" } });
+      storedInR2 = true;
+    }
+  } catch (error) {
+    console.error(JSON.stringify({ message: "r2 upload failed, falling back to data URL", error: String(error) }));
+  }
+
+  const patch: Record<string, string | null> = {};
+  if (storedInR2) {
+    if (kind === "logo") {
+      patch.logoKey = key;
+      patch.logoDataUrl = null;
+    } else if (kind === "stamp") {
+      patch.stampKey = key;
+      patch.stampDataUrl = null;
+    } else {
+      patch.signatureKey = key;
+      patch.signatureDataUrl = null;
+    }
+  } else {
+    let binary = "";
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    const dataUrl = `data:${file.type || "image/png"};base64,${btoa(binary)}`;
+    if (kind === "logo") patch.logoDataUrl = dataUrl;
+    else if (kind === "stamp") patch.stampDataUrl = dataUrl;
+    else patch.signatureDataUrl = dataUrl;
+  }
+  await db.update(branding).set(patch).where(eq(branding.organizationId, org));
+  const updated = await db.select().from(branding).where(eq(branding.organizationId, org)).get();
+  return c.json(mapBranding(updated!));
+});
+
+app.get("/api/files/:organizationId/:kind", async (c) => {
+  const org = c.get("organizationId");
+  if (c.req.param("organizationId") !== org) return c.json({ error: "Not found." }, 404);
+  const kind = c.req.param("kind");
+  if (!["logo", "stamp", "signature"].includes(kind)) return c.json({ error: "Not found." }, 404);
+  const row = await dbOf(c.env).select().from(branding).where(eq(branding.organizationId, org)).get();
+  if (!row) return c.json({ error: "Not found." }, 404);
+  const dataUrl = kind === "logo" ? row.logoDataUrl : kind === "stamp" ? row.stampDataUrl : row.signatureDataUrl;
+  if (dataUrl?.startsWith("data:")) {
+    const [meta, b64] = dataUrl.split(",");
+    const contentType = meta.slice(5).split(";")[0] || "image/png";
+    const binary = atob(b64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return new Response(bytes, { headers: { "Content-Type": contentType, "Cache-Control": "private, max-age=60" } });
+  }
+  const key = kind === "logo" ? row.logoKey : kind === "stamp" ? row.stampKey : row.signatureKey;
+  if (!key || !c.env.UPLOADS) return c.json({ error: "Not found." }, 404);
+  const object = await c.env.UPLOADS.get(key);
+  if (!object) return c.json({ error: "Not found." }, 404);
+  const headers = new Headers();
+  object.writeHttpMetadata(headers);
+  headers.set("Cache-Control", "private, max-age=60");
+  headers.set("ETag", object.httpEtag);
+  return new Response(object.body, { headers });
+});
+
+
+// The signed-in organisation's uploaded logo (used by the dynamic manifest and app icon).
+app.get("/api/organization/logo", async (c) => {
+  const org = c.get("organizationId");
+  const row = await dbOf(c.env).select().from(branding).where(eq(branding.organizationId, org)).get();
+  if (!row) return c.json({ error: "Not found." }, 404);
+  let object: R2ObjectBody | null = null;
+  if (!row.logoDataUrl && row.logoKey && c.env.UPLOADS) object = await c.env.UPLOADS.get(row.logoKey);
+  const response = logoResponse(row, object);
+  return response ?? c.json({ error: "Not found." }, 404);
+});
+
+// Remove the uploaded logo so the app falls back to the SiteLedger mark.
+app.delete("/api/branding/logo", async (c) => {
+  const org = c.get("organizationId");
+  const db = dbOf(c.env);
+  const row = await db.select().from(branding).where(eq(branding.organizationId, org)).get();
+  if (!row) return c.json({ error: "Branding not found." }, 404);
+  if (row.logoKey && c.env.UPLOADS) {
+    try {
+      await c.env.UPLOADS.delete(row.logoKey);
+    } catch (error) {
+      console.error(JSON.stringify({ message: "logo delete failed", error: String(error) }));
+    }
+  }
+  await db.update(branding).set({ logoKey: null, logoDataUrl: null }).where(eq(branding.organizationId, org));
+  const updated = await db.select().from(branding).where(eq(branding.organizationId, org)).get();
+  return c.json(mapBranding(updated!));
+});
+
+app.notFound(async (c) => {
+  if (c.req.path.startsWith("/api/")) return c.json({ error: "Not found." }, 404);
+  if ((c.env as unknown as { ASSETS?: Fetcher }).ASSETS && (c.req.method === "GET" || c.req.method === "HEAD")) return serveAsset(c.req.raw, c.env);
+  return c.text("Not found", 404);
+});
+
+app.onError((error, c) => {
+  console.error(JSON.stringify({ message: "unhandled error", error: error.message }));
+  return c.json({ error: "Unexpected server error." }, 500);
+});
+
+export default app;

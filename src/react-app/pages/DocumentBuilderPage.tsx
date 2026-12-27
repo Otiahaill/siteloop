@@ -1,0 +1,437 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { amountInWords, computeTotals, todayIso } from "../../shared/money";
+import type { DocumentRecord, DocumentType, LineItem } from "../../shared/types";
+import { DOCUMENT_TYPE_LABEL, DOCUMENT_TYPES } from "../../shared/types";
+import { patch, post } from "../api";
+import { useCache } from "../cache-context";
+import { DocumentPreview } from "../components/DocumentPreview";
+import { TemplatePicker } from "../components/TemplatePicker";
+import { downloadA4Pdf, shareDocument } from "../pdf";
+import { useSession } from "../session";
+
+function emptyItem(): LineItem {
+  return { id: crypto.randomUUID(), description: "", qty: 1, unit: "No.", rateCents: 0 };
+}
+
+export function DocumentBuilderPage() {
+  const { id } = useParams();
+  const [params] = useSearchParams();
+  const { branding } = useSession();
+  const { cache, revalidateClients, revalidateJobs, revalidateDocument, upsertDocument } = useCache();
+  const clients = cache.clients ?? [];
+  const jobs = cache.jobs ?? [];
+  const navigate = useNavigate();
+  const cachedDoc = id ? cache.documentsById[id] ?? cache.documents?.find((item) => item.id === id) ?? null : null;
+  const [doc, setDoc] = useState<DocumentRecord | null>(cachedDoc);
+  const [saving, setSaving] = useState(false);
+  const loadedId = useRef<string | null>(id ?? null);
+  const draftReady = useRef(Boolean(id && cachedDoc));
+  const dirty = useRef(false);
+
+  useEffect(() => {
+    void revalidateClients();
+    void revalidateJobs();
+  }, [revalidateClients, revalidateJobs]);
+
+  useEffect(() => {
+    if (id) {
+      if (loadedId.current !== id) {
+        loadedId.current = id;
+        draftReady.current = false;
+        dirty.current = false;
+        if (cachedDoc) {
+          setDoc(cachedDoc);
+          draftReady.current = true;
+        }
+      } else if (!draftReady.current && cachedDoc) {
+        setDoc(cachedDoc);
+        draftReady.current = true;
+      }
+      void revalidateDocument(id).then((fresh) => {
+        if (!fresh || dirty.current) return;
+        setDoc(fresh);
+        draftReady.current = true;
+      });
+      return;
+    }
+    if (draftReady.current && doc?.id === "new") return;
+    const type = (params.get("type") as DocumentType) || "invoice";
+    const jobId = params.get("jobId");
+    const job = jobs.find((item) => item.id === jobId);
+    if (jobId && !job && cache.jobs === null) return;
+    draftReady.current = true;
+    loadedId.current = null;
+    setDoc({
+      id: "new",
+      organizationId: "",
+      number: "DRAFT",
+      type,
+      template: branding?.defaultTemplate ?? "A",
+      status: "draft",
+      jobId: job?.id ?? null,
+      clientId: job?.clientId ?? null,
+      title: DOCUMENT_TYPE_LABEL[type],
+      issueDate: todayIso(),
+      dueDate: null,
+      validityDate: null,
+      invoiceKind: type === "invoice" ? "tax" : null,
+      letterheadMode: "letter",
+      vatEnabled: type === "invoice" || type === "quotation",
+      vatPercent: branding?.vatPercent ?? 16,
+      discountCents: 0,
+      subtotalCents: 0,
+      vatCents: 0,
+      totalCents: 0,
+      amountInWords: amountInWords(0),
+      notes: "",
+      terms: "",
+      body: "",
+      recipientName: job?.client?.companyName ?? "",
+      recipientAddress: job?.client?.address ?? "",
+      reference: job ? `${job.code} ${job.title}` : "",
+      subject: "",
+      signatoryName: "",
+      signatoryTitle: "",
+      workCompleted: "",
+      technicianLead: "",
+      clientRepresentative: "",
+      lineItems: [emptyItem()],
+      createdAt: "",
+      updatedAt: "",
+    });
+  }, [id, params, jobs, branding, cachedDoc, revalidateDocument, cache.jobs, doc?.id]);
+
+  const live = useMemo(() => {
+    if (!doc) return null;
+    const totals = computeTotals(doc.lineItems, doc.vatEnabled, doc.vatPercent, doc.discountCents);
+    return {
+      ...doc,
+      ...totals,
+      amountInWords: amountInWords(totals.totalCents, branding?.currency ?? "KES"),
+    };
+  }, [doc, branding]);
+
+  if (!live || !branding) return <div className="record-list" aria-hidden="true" />;
+
+  const update = (patchValue: Partial<DocumentRecord>) => {
+    dirty.current = true;
+    setDoc((current) => (current ? { ...current, ...patchValue } : current));
+  };
+
+  async function save() {
+    if (!doc) return;
+    setSaving(true);
+    try {
+      const payload = {
+        type: doc.type,
+        template: doc.template,
+        status: doc.status,
+        jobId: doc.jobId,
+        clientId: doc.clientId,
+        title: doc.title,
+        issueDate: doc.issueDate,
+        dueDate: doc.dueDate,
+        validityDate: doc.validityDate,
+        invoiceKind: doc.invoiceKind,
+        letterheadMode: doc.letterheadMode,
+        vatEnabled: doc.vatEnabled,
+        vatPercent: doc.vatPercent,
+        discountCents: doc.discountCents,
+        notes: doc.notes,
+        terms: doc.terms,
+        body: doc.body,
+        recipientName: doc.recipientName,
+        recipientAddress: doc.recipientAddress,
+        reference: doc.reference,
+        subject: doc.subject,
+        signatoryName: doc.signatoryName,
+        signatoryTitle: doc.signatoryTitle,
+        workCompleted: doc.workCompleted,
+        technicianLead: doc.technicianLead,
+        clientRepresentative: doc.clientRepresentative,
+        lineItems: doc.lineItems,
+      };
+      const saved = id ? await patch<DocumentRecord>(`/api/documents/${id}`, payload) : await post<DocumentRecord>("/api/documents", payload);
+      upsertDocument(saved);
+      dirty.current = false;
+      setDoc(saved);
+      if (!id) navigate(`/documents/${saved.id}`, { replace: true });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="stack">
+      <div className="topbar">
+        <div>
+          <div className="crumbs">Document builder</div>
+          <h1 className="page-title mono">{live.number}</h1>
+        </div>
+        <div className="toolbar">
+          <button className="btn btn-primary" type="button" onClick={() => void save()} disabled={saving}>
+            Save
+          </button>
+          <button className="btn" type="button" onClick={() => void downloadA4Pdf(`${live.number}.pdf`)}>
+            Download PDF
+          </button>
+          <button className="btn" type="button" onClick={() => window.print()}>
+            Print
+          </button>
+          <button
+            className="btn"
+            type="button"
+            onClick={() => void shareDocument(live.number, `${live.title} · ${live.amountInWords}`)}
+          >
+            Share
+          </button>
+          {live.type === "quotation" && id ? (
+            <button
+              className="btn"
+              type="button"
+              onClick={() => {
+                void post<DocumentRecord>(`/api/documents/${id}/convert`).then((invoice) => {
+                  upsertDocument(invoice);
+                  navigate(`/documents/${invoice.id}`);
+                });
+              }}
+            >
+              Convert Quote → Invoice
+            </button>
+          ) : null}
+        </div>
+      </div>
+      <div className="grid-2">
+        <div className="card stack">
+          <div className="form-grid">
+            <label className="field">
+              <span>Type</span>
+              <select value={live.type} onChange={(event) => update({ type: event.target.value as DocumentType })}>
+                {DOCUMENT_TYPES.map((item) => (
+                  <option key={item} value={item}>
+                    {DOCUMENT_TYPE_LABEL[item]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="field" style={{ gridColumn: "1 / -1" }}>
+              <span>Template</span>
+              <TemplatePicker value={live.template} onChange={(template) => update({ template })} primaryColor={branding?.primaryColor} accentColor={branding?.accentColor} />
+            </div>
+            <label className="field">
+              <span>Client</span>
+              <select
+                value={live.clientId ?? ""}
+                onChange={(event) => {
+                  const client = clients.find((item) => item.id === event.target.value);
+                  update({
+                    clientId: client?.id ?? null,
+                    recipientName: client?.companyName ?? live.recipientName,
+                    recipientAddress: client?.address ?? live.recipientAddress,
+                  });
+                }}
+              >
+                <option value="">None</option>
+                {clients.map((client) => (
+                  <option key={client.id} value={client.id}>
+                    {client.companyName}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              <span>Job</span>
+              <select value={live.jobId ?? ""} onChange={(event) => update({ jobId: event.target.value || null })}>
+                <option value="">None</option>
+                {jobs.map((job) => (
+                  <option key={job.id} value={job.id}>
+                    {job.code} {job.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <label className="field">
+            <span>Title</span>
+            <input value={live.title} onChange={(event) => update({ title: event.target.value })} />
+          </label>
+          {live.type === "invoice" ? (
+            <label className="field">
+              <span>Invoice kind</span>
+              <select value={live.invoiceKind ?? "tax"} onChange={(event) => update({ invoiceKind: event.target.value as "tax" | "proforma" })}>
+                <option value="tax">Tax invoice</option>
+                <option value="proforma">Proforma invoice</option>
+              </select>
+            </label>
+          ) : null}
+          <div className="form-grid">
+            <label className="field">
+              <span>Issue date</span>
+              <input type="date" value={live.issueDate} onChange={(event) => update({ issueDate: event.target.value })} />
+            </label>
+            <label className="field">
+              <span>{live.type === "quotation" ? "Validity date" : "Due date"}</span>
+              <input
+                type="date"
+                value={(live.type === "quotation" ? live.validityDate : live.dueDate) ?? ""}
+                onChange={(event) =>
+                  update(live.type === "quotation" ? { validityDate: event.target.value } : { dueDate: event.target.value })
+                }
+              />
+            </label>
+          </div>
+          <label className="field">
+            <span>Recipient</span>
+            <input value={live.recipientName} onChange={(event) => update({ recipientName: event.target.value })} />
+          </label>
+          <label className="field">
+            <span>Recipient address</span>
+            <input value={live.recipientAddress} onChange={(event) => update({ recipientAddress: event.target.value })} />
+          </label>
+          <label className="field">
+            <span>Reference / subject</span>
+            <input value={live.reference} onChange={(event) => update({ reference: event.target.value })} />
+          </label>
+          {live.type === "letterhead" ? (
+            <>
+              <div className="mode-toggle" role="tablist" aria-label="Letterhead mode">
+                <button
+                  className={`tab${live.letterheadMode !== "blank" ? " active" : ""}`}
+                  type="button"
+                  onClick={() => update({ letterheadMode: "letter" })}
+                >
+                  Write Official Letter
+                </button>
+                <button
+                  className={`tab${live.letterheadMode === "blank" ? " active" : ""}`}
+                  type="button"
+                  onClick={() => update({ letterheadMode: "blank" })}
+                >
+                  Blank Printable Letterhead
+                </button>
+              </div>
+              {live.letterheadMode !== "blank" ? (
+                <>
+                  <label className="field">
+                    <span>Subject</span>
+                    <input value={live.subject} onChange={(event) => update({ subject: event.target.value })} />
+                  </label>
+                  <label className="field">
+                    <span>Letter body</span>
+                    <textarea value={live.body} onChange={(event) => update({ body: event.target.value })} />
+                  </label>
+                </>
+              ) : (
+                <p className="muted">Blank stationery prints the branded header, writing area and footer only.</p>
+              )}
+            </>
+          ) : null}
+          {live.type === "certificate" ? (
+            <>
+              <label className="field">
+                <span>Work completed</span>
+                <textarea value={live.workCompleted} onChange={(event) => update({ workCompleted: event.target.value })} />
+              </label>
+              <label className="field">
+                <span>Technician lead</span>
+                <input value={live.technicianLead} onChange={(event) => update({ technicianLead: event.target.value })} />
+              </label>
+              <label className="field">
+                <span>Client representative</span>
+                <input value={live.clientRepresentative} onChange={(event) => update({ clientRepresentative: event.target.value })} />
+              </label>
+            </>
+          ) : null}
+          {live.type !== "letterhead" && live.type !== "certificate" ? (
+            <div className="stack">
+              <div className="spread">
+                <strong>Line items</strong>
+                <button className="btn" type="button" onClick={() => update({ lineItems: [...live.lineItems, emptyItem()] })}>
+                  Add line
+                </button>
+              </div>
+              {live.lineItems.map((item, index) => (
+                <div className="form-grid" key={item.id}>
+                  <input
+                    placeholder="Description"
+                    value={item.description}
+                    onChange={(event) => {
+                      const lineItems = live.lineItems.map((row, rowIndex) =>
+                        rowIndex === index ? { ...row, description: event.target.value } : row,
+                      );
+                      update({ lineItems });
+                    }}
+                  />
+                  <input
+                    type="number"
+                    value={item.qty}
+                    onChange={(event) => {
+                      const lineItems = live.lineItems.map((row, rowIndex) =>
+                        rowIndex === index ? { ...row, qty: Number(event.target.value) } : row,
+                      );
+                      update({ lineItems });
+                    }}
+                  />
+                  <input
+                    value={item.unit}
+                    onChange={(event) => {
+                      const lineItems = live.lineItems.map((row, rowIndex) =>
+                        rowIndex === index ? { ...row, unit: event.target.value } : row,
+                      );
+                      update({ lineItems });
+                    }}
+                  />
+                  <input
+                    type="number"
+                    value={item.rateCents / 100}
+                    onChange={(event) => {
+                      const lineItems = live.lineItems.map((row, rowIndex) =>
+                        rowIndex === index ? { ...row, rateCents: Math.round(Number(event.target.value) * 100) } : row,
+                      );
+                      update({ lineItems });
+                    }}
+                  />
+                </div>
+              ))}
+              <label className="row">
+                <input type="checkbox" checked={live.vatEnabled} onChange={(event) => update({ vatEnabled: event.target.checked })} />
+                Apply VAT {live.vatPercent}%
+              </label>
+              <label className="field">
+                <span>Discount (KES)</span>
+                <input
+                  type="number"
+                  value={live.discountCents / 100}
+                  onChange={(event) => update({ discountCents: Math.round(Number(event.target.value) * 100) })}
+                />
+              </label>
+              <p className="mono">{live.amountInWords}</p>
+            </div>
+          ) : null}
+          {live.type === "letterhead" && live.letterheadMode === "blank" ? null : (
+            <label className="field">
+              <span>Notes / terms</span>
+              <textarea value={live.notes} onChange={(event) => update({ notes: event.target.value })} />
+            </label>
+          )}
+        </div>
+        <div className="preview-shell">
+          <div className="preview-toolbar">
+            <strong>LIVE A4 PREVIEW</strong>
+          </div>
+          <div className="a4-scale">
+            <div className="a4-clip">
+              <DocumentPreview
+                document={live}
+                branding={branding}
+                job={jobs.find((job) => job.id === live.jobId)}
+                technicians={jobs.find((job) => job.id === live.jobId)?.technicians}
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
