@@ -13,7 +13,6 @@ import android.print.LayoutResultCallback;
 import android.print.PageRange;
 import android.print.PrintAttributes;
 import android.print.PrintDocumentAdapter;
-import android.print.PrintDocumentInfo;
 import android.print.PrintManager;
 import android.print.WriteResultCallback;
 import com.getcapacitor.JSObject;
@@ -71,9 +70,9 @@ public class PdfOpenPlugin extends Plugin {
 
         @Override
         public void onLayout(
-                boolean forcedPrintables,
                 PrintAttributes oldAttributes,
                 PrintAttributes newAttributes,
+                CancellationSignal cancellation,
                 LayoutResultCallback callback,
                 Bundle extras) {
             try {
@@ -121,7 +120,7 @@ public class PdfOpenPlugin extends Plugin {
                     source.close();
                     bitmap.recycle();
                 }
-                out = new FileOutputStream(destination);
+                out = new FileOutputStream(destination.getFileDescriptor());
                 document.writeTo(out);
                 document.close();
                 document = null;
