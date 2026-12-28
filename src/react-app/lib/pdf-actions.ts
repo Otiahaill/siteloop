@@ -106,7 +106,7 @@ export async function printPdf(
   }
   const uri = await writePdfToDevice(blob, "cache", filename);
   const { registerPlugin } = await import("@capacitor/core");
-  const PdfOpen = registerPlugin<{ print(options: { path: string }): Promise<{ ok: boolean }> }>("PdfOpen");
-  await PdfOpen.print({ path: uri });
-  return { ok: true, message: "Sent to Android's print service.", path: uri };
+  const PdfOpen = registerPlugin<{ open(options: { path: string }): Promise<{ ok: boolean }> }>("PdfOpen");
+  await PdfOpen.open({ path: uri });
+  return { ok: true, message: "Opened in your PDF viewer — use its Print button.", path: uri };
 }
