@@ -145,7 +145,7 @@ function lineItemsTable(ctx: Ctx, x: number, y: number, width: number, numbered:
     txt(pdf,String(item.qty), xPositions[2] + cols[2] - 2, yy + rowH / 2 + 0.8, { align: "right" });
     txt(pdf,item.unit || "-", xPositions[3] + 2, yy + rowH / 2 + 0.8);
     txt(pdf,formatMoney(item.rateCents), xPositions[4] + cols[4] - 2, yy + rowH / 2 + 0.8, { align: "right" });
-    txt(pdf,formatMoney(lineAmountCents(item)), xPositions[5] + cols[5] - 2, yy + rowH / 2 + 0.8, { align: "right" });
+    txt(pdf,formatMoney(lineAmountCents(item)), xPositions[cols.length - 1] + cols[cols.length - 1] - 2, yy + rowH / 2 + 0.8, { align: "right" });
     pdf.setDrawColor(...rgb("#d8d2c6"));
     pdf.setLineWidth(0.2);
     pdf.line(x, yy + rowH, x + width, yy + rowH);
