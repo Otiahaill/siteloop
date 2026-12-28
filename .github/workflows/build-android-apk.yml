@@ -1,9 +1,9 @@
-name: Build SiteLedger Android APK
+name: Build Site Loop Android APK
 
 on:
   workflow_dispatch:
   push:
-    branches: [ main, Project-ai-.10 ]
+    branches: [ main ]
 
 jobs:
   build-apk:
@@ -39,9 +39,9 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug
 
-      - name: Upload SiteLedger APK artifact
+      - name: Upload Site Loop APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SiteLedger-Android-APK
+          name: SiteLoop-Android-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30

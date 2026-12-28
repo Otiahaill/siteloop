@@ -1,4 +1,4 @@
-package com.siteledger.app;
+package com.siteloop.app;
 
 import com.getcapacitor.BridgeActivity;
 

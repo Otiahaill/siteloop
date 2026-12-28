@@ -1,8 +1,8 @@
-# SiteLedger
+# Site Loop
 
-SiteLedger is a multi-tenant, white-label field-service CRM and branded PDF document suite for technical and engineering contractors. Phase 1 ships a Cloudflare Workers + D1 + R2 app, pre-seeded with the **Hemprod Enterprises** workspace in Nairobi.
+Site Loop is a multi-tenant, white-label field-service CRM and branded PDF document suite for technical and engineering contractors. Phase 1 ships a Cloudflare Workers + D1 + R2 app, pre-seeded with the **Hemprod Enterprises** workspace in Nairobi.
 
-The product name is **SiteLedger**. Each company that signs up gets an isolated workspace. Hemprod is the first seeded tenant.
+The product name is **Site Loop**. Each company that signs up gets an isolated workspace. Hemprod is the first seeded tenant.
 
 ## Stack
 
@@ -18,8 +18,8 @@ The product name is **SiteLedger**. Each company that signs up gets an isolated 
 ```bash
 npm install
 cp .dev.vars.example .dev.vars   # then set SESSION_SECRET
-npx wrangler d1 migrations apply siteledger --local
-npx wrangler d1 execute siteledger --local --file=./scripts/hemprod-seed.sql
+npx wrangler d1 migrations apply siteloop --local
+npx wrangler d1 execute siteloop --local --file=./scripts/hemprod-seed.sql
 npm run dev
 ```
 
@@ -46,11 +46,11 @@ Create the D1 database and R2 bucket, then put the real D1 `database_id` into `w
 
 ```bash
 npx wrangler login
-npx wrangler d1 create siteledger
-npx wrangler r2 bucket create siteledger-uploads
+npx wrangler d1 create siteloop
+npx wrangler r2 bucket create siteloop-uploads
 npx wrangler secret put SESSION_SECRET
-npx wrangler d1 migrations apply siteledger --remote
-npx wrangler d1 execute siteledger --remote --file=./scripts/hemprod-seed.sql
+npx wrangler d1 migrations apply siteloop --remote
+npx wrangler d1 execute siteloop --remote --file=./scripts/hemprod-seed.sql
 npm run build
 npx wrangler deploy
 ```
@@ -102,4 +102,4 @@ npm run cap:sync
 npx cap run android
 ```
 
-`capacitor.config.ts` uses `appId: "com.siteledger.app"`, `appName: "SiteLedger"` and `webDir: "dist/client"`. The web app uses `viewport-fit=cover` and safe-area padding so the layout clears Android status and gesture bars.
+`capacitor.config.ts` uses `appId: "com.siteloop.app"`, `appName: "Site Loop"` and `webDir: "dist/client"`. The web app uses `viewport-fit=cover` and safe-area padding so the layout clears Android status and gesture bars.

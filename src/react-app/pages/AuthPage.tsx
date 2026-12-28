@@ -58,7 +58,7 @@ export function AuthPage() {
           <div className="brand-lockup" style={{ padding: 0, color: "var(--ink)" }}>
             <AppBrandMark size={40} surface="auto" />
             <div>
-              <strong>SITELEDGER</strong>
+              <strong>SITELOOP</strong>
               <span>FIELD SERVICE WORKSPACE</span>
             </div>
           </div>

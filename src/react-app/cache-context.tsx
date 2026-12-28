@@ -246,10 +246,10 @@ export function CacheProvider({ children }: { children: ReactNode }) {
       reload();
       void prefetch();
     };
-    window.addEventListener("siteledger:cache-refresh", onRefresh);
+    window.addEventListener("siteloop:cache-refresh", onRefresh);
     return () => {
       unsubscribe();
-      window.removeEventListener("siteledger:cache-refresh", onRefresh);
+      window.removeEventListener("siteloop:cache-refresh", onRefresh);
     };
   }, [prefetch]);
 

@@ -1,4 +1,4 @@
--- SiteLedger Phase 1 schema. Every tenant table carries organization_id.
+-- Site Loop Phase 1 schema. Every tenant table carries organization_id.
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE organizations (

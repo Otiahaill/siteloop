@@ -192,7 +192,7 @@ export function OnboardingPage() {
         <div className="brand-lockup" style={{ padding: 0, color: "var(--ink)" }}>
           <AppBrandMark logoUrl={branding?.logoUrl} size={40} surface="auto" />
           <div>
-            <strong>SITELEDGER</strong>
+            <strong>SITELOOP</strong>
             <span>WORKSPACE SETUP</span>
           </div>
         </div>

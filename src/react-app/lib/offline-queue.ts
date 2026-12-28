@@ -1,5 +1,5 @@
-// Offline outbox + read-through GET cache for SiteLedger.
-// IndexedDB ("siteledger-offline-db") with a localStorage fallback.
+// Offline outbox + read-through GET cache for Site Loop.
+// IndexedDB ("siteloop-offline-db") with a localStorage fallback.
 
 export type OutboxMethod = "POST" | "PUT" | "PATCH" | "DELETE";
 export type EntityType = "client" | "job" | "technician" | "document" | "other";
@@ -20,12 +20,12 @@ export type OutboxItem = {
 
 export type ApiFetch = <T>(path: string, init?: RequestInit) => Promise<T>;
 
-const DB_NAME = "siteledger-offline-db";
+const DB_NAME = "siteloop-offline-db";
 const OUTBOX = "outbox";
 const KV = "kv";
-const LS_OUTBOX = "siteledger-outbox";
-const LS_KV_PREFIX = "siteledger-offline-kv:";
-const LS_IDMAP = "siteledger-offline-idmap";
+const LS_OUTBOX = "siteloop-outbox";
+const LS_KV_PREFIX = "siteloop-offline-kv:";
+const LS_IDMAP = "siteloop-offline-idmap";
 
 type Listener = () => void;
 const listeners = new Set<Listener>();
@@ -205,7 +205,7 @@ async function kvSet(key: string, value: unknown) {
 
 export function currentOrgId(): string | null {
   try {
-    const raw = localStorage.getItem("siteledger-session");
+    const raw = localStorage.getItem("siteloop-session");
     if (!raw) return null;
     const parsed = JSON.parse(raw) as { organizationId?: string };
     return parsed.organizationId ?? null;

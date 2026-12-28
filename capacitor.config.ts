@@ -1,14 +1,14 @@
 import type { CapacitorConfig } from "@capacitor/cli";
 
 const config: CapacitorConfig = {
-  appId: "com.siteledger.app",
-  appName: "SiteLedger",
+  appId: "com.siteloop.app",
+  appName: "Site Loop",
   webDir: "dist/client",
   server: {
     androidScheme: "https",
     // Load the live Cloudflare deployment so the native shell talks to the same
     // Worker API, D1 database and session cookies as the web/PWA app.
-    url: "https://siteledger.drianotiato.workers.dev",
+    url: "https://siteloop.drianotiato.workers.dev",
     cleartext: false,
   },
   android: {

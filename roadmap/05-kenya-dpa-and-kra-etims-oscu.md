@@ -5,8 +5,8 @@
 ## Part A — Kenya Data Protection Act, 2019 (ODPC)
 
 ### Roles
-- **Data Controller** for its own users' account data (names, emails, login records): SiteLedger / Hemprod Enterprises decides why and how it is processed.
-- **Data Processor** for the business data each customer company stores (their clients, jobs, invoices, contacts): SiteLedger processes it on that company's instructions. The customer company is the Controller of that data.
+- **Data Controller** for its own users' account data (names, emails, login records): Site Loop / Hemprod Enterprises decides why and how it is processed.
+- **Data Processor** for the business data each customer company stores (their clients, jobs, invoices, contacts): Site Loop processes it on that company's instructions. The customer company is the Controller of that data.
 - ODPC registers controllers and processors; a business acting as both registers for both roles.
 
 ### Registration
@@ -20,7 +20,7 @@
 
 ### Data subject rights
 - Access request: respond within **7 days**. Correction/deletion: within **14 days**.
-- Build: **Export my data** (02 export) and **Delete account / Erase client** (soft-delete, then purge) in Settings. Customer companies can export or erase their own clients' data themselves; SiteLedger supports them as processor.
+- Build: **Export my data** (02 export) and **Delete account / Erase client** (soft-delete, then purge) in Settings. Customer companies can export or erase their own clients' data themselves; Site Loop supports them as processor.
 
 ### Breach notification (s. 43)
 - Controller notifies ODPC within **72 hours** of becoming aware of a breach; a processor notifies the controller within **48 hours**.
@@ -41,7 +41,7 @@
 The **electronic Tax Invoice Management System** is KRA's system for recording sales invoices. A compliant tax invoice carries a KRA-issued control number and a QR code that anyone can scan to verify it on KRA. Buyers increasingly need eTIMS invoices to claim business expenses.
 
 ### OSCU vs VSCU
-- **OSCU — Online Sales Control Unit**: KRA's cloud API for software that is **always online**, such as web apps and cloud POS. The app sends each invoice to KRA over the internet and gets the control number and QR data back. **This is the route for SiteLedger.**
+- **OSCU — Online Sales Control Unit**: KRA's cloud API for software that is **always online**, such as web apps and cloud POS. The app sends each invoice to KRA over the internet and gets the control number and QR data back. **This is the route for Site Loop.**
 - **VSCU — Virtual Sales Control Unit**: a software module installed locally (on a PC/server) that signs invoices even when offline and syncs later. Suited to desktop/offline tills, heavier to operate.
 
 ### Fields a compliant eTIMS tax invoice needs
@@ -73,7 +73,7 @@ The **electronic Tax Invoice Management System** is KRA's system for recording s
 4. Test all scenarios in the sandbox (invoices, credit notes, VAT categories, failures/retries, idempotency).
 5. Submit for **vetting** on `etims.kra.go.ke`; fix findings.
 6. Receive certification/approval, switch to production, onboard each customer PIN.
-7. Result: SiteLedger signs invoices directly with KRA, no per-invoice middleman fees.
+7. Result: Site Loop signs invoices directly with KRA, no per-invoice middleman fees.
 
 ### GavaConnect
 - KRA's GavaConnect APIs offer lookups such as **PIN validation** and **Tax Compliance Certificate (TCC) validation**. Use them to verify a client's KRA PIN when added and optionally show TCC status — useful for tender/university clients.

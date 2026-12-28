@@ -62,7 +62,7 @@ async function queueOffline<T>(method: OutboxMethod, path: string, body: Record<
     label: mutationLabel(method, path, body),
   });
   const synthetic = applyQueuedMutation(item);
-  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("siteledger:queued"));
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("siteloop:queued"));
   return synthetic as T;
 }
 

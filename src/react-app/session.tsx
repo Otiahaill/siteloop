@@ -25,7 +25,7 @@ type SessionContextValue = {
 };
 
 const SessionContext = createContext<SessionContextValue | null>(null);
-const SESSION_CACHE_KEY = "siteledger-session";
+const SESSION_CACHE_KEY = "siteloop-session";
 
 function readCachedSession(): MeResponse | null {
   try {

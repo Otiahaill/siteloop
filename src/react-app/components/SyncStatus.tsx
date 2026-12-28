@@ -73,7 +73,7 @@ export function SyncStatusPill() {
                     onClick={() => {
                       void removeOutboxItem(item.id).then(() => {
                         void refreshPending();
-                        window.dispatchEvent(new CustomEvent("siteledger:cache-refresh"));
+                        window.dispatchEvent(new CustomEvent("siteloop:cache-refresh"));
                       });
                     }}
                   >

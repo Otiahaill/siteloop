@@ -46,7 +46,7 @@ CREATE INDEX audit_logs_org_time ON audit_logs (organization_id, created_at);
 - Column-mapping step: auto-match headers (e.g. "Company", "Client Name" → `company_name`; "KRA PIN" → `kra_pin`; "Phone" → `phone`), user can adjust.
 - Preview with validation (required name, phone format, duplicate detection by name + phone within the org) and per-row skip/update choice.
 - `POST /api/import` with mapped rows (max ~1,000 per batch), org-scoped, creates records, writes one `imported` audit entry with counts. Offer a downloadable template CSV per entity.
-- **Restore from backup**: upload a SiteLedger JSON export; Owner-only; preview counts; merge by id (skip existing) — never overwrite silently.
+- **Restore from backup**: upload a Site Loop JSON export; Owner-only; preview counts; merge by id (skip existing) — never overwrite silently.
 
 ## 5. Scheduled R2 backup snapshots
 

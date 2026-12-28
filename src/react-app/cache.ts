@@ -18,7 +18,7 @@ export type OrgCache = {
 const memory = new Map<string, OrgCache>();
 
 function storageKey(orgId: string) {
-  return `siteledger-cache:${orgId}`;
+  return `siteloop-cache:${orgId}`;
 }
 
 export function emptyCache(): OrgCache {
@@ -77,7 +77,7 @@ export function clearAllOrgCaches() {
   const keys: string[] = [];
   for (let i = 0; i < localStorage.length; i += 1) {
     const key = localStorage.key(i);
-    if (key?.startsWith("siteledger-cache:")) keys.push(key);
+    if (key?.startsWith("siteloop-cache:")) keys.push(key);
   }
   keys.forEach((key) => localStorage.removeItem(key));
 }

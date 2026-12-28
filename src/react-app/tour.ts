@@ -1,4 +1,4 @@
-const TOUR_KEY = "siteledger-start-tour";
+const TOUR_KEY = "siteloop-start-tour";
 
 export function requestProductTour() {
   sessionStorage.setItem(TOUR_KEY, "1");

@@ -35,7 +35,7 @@ Status: **on hold** until 01 and 02 are done, per Brian. All auth stays in Brian
 - Purpose: quick biometric unlock and sign-in without typing a password; works with the paywall because the plan lives on the organization, not the login method.
 - Use WebAuthn (browser API, free). Libraries: `@simplewebauthn/server` (Worker-compatible) and `@simplewebauthn/browser`.
 - Table `passkeys (id, user_id, credential_id UNIQUE, public_key, counter, transports, device_name, created_at, last_used_at)`; table `webauthn_challenges (id, user_id, challenge, expires_at)`.
-- `rpID` = the app hostname (`siteledger.drianotiato.workers.dev`, later the custom domain). Changing domain invalidates passkeys, so add passkeys after the final domain is chosen, or support both.
+- `rpID` = the app hostname (`siteloop.drianotiato.workers.dev`, later the custom domain). Changing domain invalidates passkeys, so add passkeys after the final domain is chosen, or support both.
 - Capacitor Android: WebAuthn works in modern Android WebView with Google Play services; if not, use a native credential plugin or fall back to password. Test on a real device.
 - Optional **App lock**: after N minutes in background, require passkey/biometric to reopen (local unlock), useful for sensitive client and invoice data.
 - Settings → Security: add / rename / remove passkeys.

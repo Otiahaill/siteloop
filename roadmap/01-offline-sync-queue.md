@@ -1,6 +1,6 @@
 # 01 — Offline Sync Queue
 
-**Goal:** SiteLedger works fully offline on phone, desktop browser and the Capacitor Android app: users can create, edit and delete clients, technicians, jobs and documents with no signal, see a "N changes waiting to sync" pill, and everything syncs to D1 automatically when the connection returns.
+**Goal:** Site Loop works fully offline on phone, desktop browser and the Capacitor Android app: users can create, edit and delete clients, technicians, jobs and documents with no signal, see a "N changes waiting to sync" pill, and everything syncs to D1 automatically when the connection returns.
 
 **Today:** `public/sw.js` caches the app shell and GET responses, so data can be *viewed* offline (plus `src/react-app/cache.ts` / `cache-context.tsx`), but writes (`POST/PATCH/DELETE` via `src/react-app/api.ts`) fail offline.
 

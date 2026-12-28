@@ -37,8 +37,8 @@ export function Shell() {
       const to = (event as CustomEvent<string>).detail;
       if (to) navigate(to);
     };
-    window.addEventListener("siteledger:navigate", onNavigate);
-    return () => window.removeEventListener("siteledger:navigate", onNavigate);
+    window.addEventListener("siteloop:navigate", onNavigate);
+    return () => window.removeEventListener("siteloop:navigate", onNavigate);
   }, [navigate]);
 
   return (
@@ -47,7 +47,7 @@ export function Shell() {
         <div className="brand-lockup">
           <AppBrandMark logoUrl={branding?.logoUrl} size={36} surface="dark" />
           <div>
-            <strong>{(branding?.companyName || "SITELEDGER").split(" ")[0].toUpperCase()}</strong>
+            <strong>{(branding?.companyName || "SITELOOP").split(" ")[0].toUpperCase()}</strong>
             <span>WORKSPACE</span>
           </div>
         </div>
@@ -110,7 +110,7 @@ export function Shell() {
           <div className="brand-lockup">
             <AppBrandMark logoUrl={branding?.logoUrl} size={34} surface="dark" />
             <div>
-              <strong>{(branding?.companyName || "SITELEDGER").split(" ")[0].toUpperCase()}</strong>
+              <strong>{(branding?.companyName || "SITELOOP").split(" ")[0].toUpperCase()}</strong>
               <span>WORKSPACE</span>
             </div>
           </div>

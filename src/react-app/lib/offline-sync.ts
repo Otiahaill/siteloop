@@ -44,7 +44,7 @@ export async function refreshPending() {
 }
 
 function notifyCache() {
-  window.dispatchEvent(new CustomEvent("siteledger:cache-refresh"));
+  window.dispatchEvent(new CustomEvent("siteloop:cache-refresh"));
 }
 
 export async function runSync(): Promise<void> {
@@ -91,7 +91,7 @@ export function startOfflineSync() {
     notifyNetworkChange();
     setSnapshot({ online: false });
   });
-  window.addEventListener("siteledger:queued", () => {
+  window.addEventListener("siteloop:queued", () => {
     void refreshPending().then(() => {
       if (navigator.onLine) void runSync();
     });

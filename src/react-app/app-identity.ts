@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 
-const DEFAULT_TITLE = "SiteLedger";
+const DEFAULT_TITLE = "Site Loop";
 const DEFAULT_ICON = "/favicon.png";
 const DEFAULT_APPLE = "/brand/apple-touch-icon.png";
 
@@ -19,7 +19,7 @@ function setLink(rel: string, href: string, type?: string) {
 
 /**
  * Makes the uploaded business logo the browser-tab icon and the business name the tab title.
- * Falls back to the SiteLedger favicon and title when no logo is uploaded or the user signs out.
+ * Falls back to the Site Loop favicon and title when no logo is uploaded or the user signs out.
  */
 export function useAppIdentity(branding: { companyName?: string; logoUrl?: string | null } | null, active: boolean) {
   const logoUrl = active ? branding?.logoUrl ?? null : null;

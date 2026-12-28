@@ -1,7 +1,7 @@
-# SiteLedger — Next-Run Roadmap (Master Index)
+# Site Loop — Next-Run Roadmap (Master Index)
 
 Prepared 27 Dec 2026 for the next build run (Grok Bot or the Android coding harness).
-Live app: https://siteledger.drianotiato.workers.dev · Stack: Cloudflare Workers + Hono (`src/worker/index.ts`), D1 + Drizzle ORM (`src/worker/db/schema.ts`, migrations in `drizzle/`), R2 (`UPLOADS` binding, bucket `siteledger-uploads`), React + Vite (`src/react-app/`), service worker `public/sw.js` (cache `siteledger-shell-v4`), Capacitor Android (`android/`, `src/react-app/lib/capacitor.ts`).
+Live app: https://siteloop.drianotiato.workers.dev · Stack: Cloudflare Workers + Hono (`src/worker/index.ts`), D1 + Drizzle ORM (`src/worker/db/schema.ts`, migrations in `drizzle/`), R2 (`UPLOADS` binding, bucket `siteloop-uploads`), React + Vite (`src/react-app/`), service worker `public/sw.js` (cache `siteloop-shell-v4`), Capacitor Android (`android/`, `src/react-app/lib/capacitor.ts`).
 
 ## Files in this folder
 
@@ -32,7 +32,7 @@ Brian's stated order: **offline sync queue, recycle bin, audit log, export/impor
 - **KES 0 where possible.** Prefer Cloudflare free-tier features (D1, R2, Cron Triggers, Web Crypto) and browser APIs (IndexedDB, WebAuthn, canvas) over paid services.
 - **Never hard-delete business data** from user actions once 02 lands; soft-delete only. Permanent purge is Owner-only.
 - **Migrations are additive.** New file `drizzle/000N_*.sql`; never edit applied migrations. Apply local first (`npm run db:migrate:local`), then remote.
-- **Bump the service worker cache name** (`siteledger-shell-vN`) on every deploy so phones pick up the new shell.
+- **Bump the service worker cache name** (`siteloop-shell-vN`) on every deploy so phones pick up the new shell.
 - **Keep the native shell locks** (no zoom, pull-to-refresh, swipe-back) and the 5 templates A–E with logo colour extraction intact.
 - Run `npm run build` before `npx wrangler deploy`; verify live with a phone-width check.
 
@@ -45,7 +45,7 @@ Existing routes of note: `POST /api/auth/signup|signin|demo|signout`, `GET /api/
 ## Copy-paste kickoff prompt for the next run
 
 ```
-Open /workspace/siteledger-deploy (SiteLedger: Cloudflare Workers + Hono, D1 + Drizzle, R2, React + Vite, Capacitor).
+Open /workspace/siteloop-deploy (Site Loop: Cloudflare Workers + Hono, D1 + Drizzle, R2, React + Vite, Capacitor).
 Read roadmap/00-README.md, then roadmap/02-data-protection-recycle-bin-audit.md and roadmap/01-offline-sync-queue.md.
 Implement in this order: 02 schema foundations (soft-delete columns, version, audit_logs) -> 01 offline sync queue -> 02 Recently Deleted, audit view, export, import, R2 snapshots -> 05 DPA pages and eTIMS Stage 1 fields.
 Follow the guardrails in 00-README.md: organization_id isolation on every query, additive migrations, no hard deletes, bump sw.js cache version, npm run build before deploy.

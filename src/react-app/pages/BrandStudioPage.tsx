@@ -269,7 +269,7 @@ export function BrandStudioPage() {
                 </div>
               ) : (
                 <span className="muted" style={{ fontSize: 12 }}>
-                  Upload a logo and SiteLedger will automatically detect its colours for all 5 document templates.
+                  Upload a logo and Site Loop will automatically detect its colours for all 5 document templates.
                 </span>
               )}
               <LogoColorSwatches

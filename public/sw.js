@@ -1,5 +1,5 @@
-const CACHE = "siteledger-shell-v6";
-const SHELL = ["/", "/index.html", "/brand/icon-192.png", "/brand/icon-512.png", "/brand/siteledger-mark-light.png", "/brand/siteledger-mark-dark.png", "/favicon.png"];
+const CACHE = "siteloop-shell-v1";
+const SHELL = ["/", "/index.html", "/brand/icon-192.png", "/brand/icon-512.png", "/brand/siteloop-mark-light.png", "/brand/siteloop-mark-dark.png", "/favicon.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));

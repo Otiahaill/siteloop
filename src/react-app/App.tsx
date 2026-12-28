@@ -19,7 +19,7 @@ import { useAppIdentity } from "./app-identity";
 function Gate() {
   const { loading, user, onboardingCompleted, branding } = useSession();
   useAppIdentity(branding, Boolean(user));
-  if (loading) return <div className="auth-screen muted">Loading SiteLedger…</div>;
+  if (loading) return <div className="auth-screen muted">Loading Site Loop…</div>;
   if (!user) return <AuthPage />;
   if (!onboardingCompleted) return <OnboardingPage />;
   return (

@@ -1,14 +1,14 @@
 import { useTheme } from "../theme";
 
 /**
- * SiteLedger pentagon "SL" emblem (Brian's logo), colour-matched to the app palette.
- * - dark surface  -> warm off-white mark (siteledger-mark-dark.png)
- * - light surface -> deep slate mark (siteledger-mark-light.png)
+ * Site Loop pentagon "SL" emblem (Brian's logo), colour-matched to the app palette.
+ * - dark surface  -> warm off-white mark (siteloop-mark-dark.png)
+ * - light surface -> deep slate mark (siteloop-mark-light.png)
  */
-export function SiteLedgerMark({ size = 34, surface = "auto" }: { size?: number; surface?: "auto" | "dark" | "light" }) {
+export function SiteLoopMark({ size = 34, surface = "auto" }: { size?: number; surface?: "auto" | "dark" | "light" }) {
   const { resolved } = useTheme();
   const tone = surface === "auto" ? resolved : surface;
-  const src = tone === "dark" ? "/brand/siteledger-mark-dark.png" : "/brand/siteledger-mark-light.png";
+  const src = tone === "dark" ? "/brand/siteloop-mark-dark.png" : "/brand/siteloop-mark-light.png";
   return <img className="brand-mark-img" src={src} width={size} height={size} alt="" draggable={false} />;
 }
 
@@ -22,7 +22,7 @@ export function HemprodMark({ size = 42 }: { size?: number }) {
   );
 }
 
-/** Document/letterhead logo: the uploaded business logo, else the SiteLedger emblem (printed on white paper). */
+/** Document/letterhead logo: the uploaded business logo, else the Site Loop emblem (printed on white paper). */
 export function BrandLogo({
   logoUrl,
   companyName,
@@ -34,7 +34,7 @@ export function BrandLogo({
 }) {
   void companyName;
   if (logoUrl) return <img src={logoUrl} alt="" />;
-  return <SiteLedgerMark size={size} surface="light" />;
+  return <SiteLoopMark size={size} surface="light" />;
 }
 
 /**
@@ -63,5 +63,5 @@ export function AppBrandMark({
       />
     );
   }
-  return <SiteLedgerMark size={size} surface={surface} />;
+  return <SiteLoopMark size={size} surface={surface} />;
 }

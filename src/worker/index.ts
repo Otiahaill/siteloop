@@ -209,8 +209,8 @@ async function sessionBranding(env: Env, cookieValue: string | undefined) {
 
 const DEFAULT_MANIFEST = {
   id: "/",
-  name: "SiteLedger",
-  short_name: "SiteLedger",
+  name: "Site Loop",
+  short_name: "Site Loop",
   description: "Field-service CRM and branded PDF documents for technical contractors.",
   start_url: "/",
   scope: "/",
@@ -235,7 +235,7 @@ app.get("/manifest.webmanifest", async (c) => {
     const brand = found?.brand;
     const hasLogo = Boolean(brand && (brand.logoKey || brand.logoDataUrl));
     if (found && brand && hasLogo) {
-      const name = (brand.companyName || found.org?.name || "SiteLedger").trim() || "SiteLedger";
+      const name = (brand.companyName || found.org?.name || "Site Loop").trim() || "Site Loop";
       const shortName = name.length > 12 ? name.split(/\s+/)[0].slice(0, 12) : name;
       const version = encodeURIComponent(brand.logoKey || "inline");
       manifest = {
@@ -268,7 +268,7 @@ app.get("/api/health", async (c) => {
   try {
     await c.env.DB.prepare("SELECT 1").first();
     await ensureHemprodSeed(dbOf(c.env));
-    return c.json({ ok: true, app: "SiteLedger" });
+    return c.json({ ok: true, app: "Site Loop" });
   } catch (error) {
     console.error(JSON.stringify({ message: "health failed", error: error instanceof Error ? error.message : String(error) }));
     return c.json({ ok: false, error: "Database unavailable. Apply D1 migrations first." }, 503);
@@ -1356,7 +1356,7 @@ app.get("/api/organization/logo", async (c) => {
   return response ?? c.json({ error: "Not found." }, 404);
 });
 
-// Remove the uploaded logo so the app falls back to the SiteLedger mark.
+// Remove the uploaded logo so the app falls back to the Site Loop mark.
 app.delete("/api/branding/logo", async (c) => {
   const org = c.get("organizationId");
   const db = dbOf(c.env);
