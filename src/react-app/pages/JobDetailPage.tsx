@@ -7,7 +7,7 @@ import { del, patch, post } from "../api";
 import { useCache } from "../cache-context";
 import { DocumentPreview } from "../components/DocumentPreview";
 import { JobBadge, initials } from "../components/ui";
-import { downloadA4Pdf } from "../pdf";
+import { savePdf } from "../lib/pdf-actions";
 import { useSession } from "../session";
 
 export function JobDetailPage() {
@@ -151,8 +151,11 @@ export function JobDetailPage() {
         className="btn btn-primary mobile-generate"
         type="button"
         onClick={() => {
-          if (invoice) void downloadA4Pdf(`${invoice.number}.pdf`);
-          else navigate(`/documents/new?type=job_card&jobId=${job.id}`);
+          if (invoice) {
+            void savePdf(`${invoice.number}.pdf`).catch((error) => {
+              alert(error instanceof Error ? error.message : "Could not generate the PDF.");
+            });
+          } else navigate(`/documents/new?type=job_card&jobId=${job.id}`);
         }}
       >
         Generate PDF
@@ -177,7 +180,9 @@ function PreviewPane({ invoice, branding, job }: { invoice: DocumentRecord | nul
     <div className="preview-shell">
       <div className="preview-toolbar">
         <strong>LIVE INVOICE PREVIEW (A4)</strong>
-        <button className="btn btn-primary" type="button" onClick={() => void downloadA4Pdf(`${invoice.number}.pdf`)}>
+        <button className="btn btn-primary" type="button" onClick={() => void savePdf(`${invoice.number}.pdf`).catch((error) => {
+          alert(error instanceof Error ? error.message : "Could not generate the PDF.");
+        })}>
           Generate PDF
         </button>
       </div>

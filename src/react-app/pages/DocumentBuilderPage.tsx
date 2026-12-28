@@ -7,7 +7,7 @@ import { patch, post } from "../api";
 import { useCache } from "../cache-context";
 import { DocumentPreview } from "../components/DocumentPreview";
 import { TemplatePicker } from "../components/TemplatePicker";
-import { downloadA4Pdf, shareDocument } from "../pdf";
+import { openPdf, savePdf, sharePdf } from "../lib/pdf-actions";
 import { useSession } from "../session";
 
 function emptyItem(): LineItem {
@@ -162,8 +162,35 @@ export function DocumentBuilderPage() {
     }
   }
 
+  const [pdfBusy, setPdfBusy] = useState<string | null>(null);
+  const [pdfNote, setPdfNote] = useState<string | null>(null);
+
+  async function runPdf(kind: "save" | "share" | "print") {
+    if (!live) {
+      setPdfNote("No preview is ready yet.");
+      return;
+    }
+    setPdfBusy(kind);
+    setPdfNote(null);
+    try {
+      const filename = `${live.number}.pdf`;
+      const result =
+        kind === "save"
+          ? await savePdf(filename)
+          : kind === "share"
+            ? await sharePdf(filename, live.number, `${live.title} · ${live.amountInWords}`)
+            : await openPdf(filename);
+      setPdfNote(result.message);
+    } catch (error) {
+      setPdfNote(error instanceof Error ? error.message : "Could not generate the PDF.");
+    } finally {
+      setPdfBusy(null);
+    }
+  }
+
   return (
     <div className="stack">
+      <p className="note small">{pdfNote ?? ""}</p>
       <div className="topbar">
         <div>
           <div className="crumbs">Document builder</div>
@@ -173,18 +200,24 @@ export function DocumentBuilderPage() {
           <button className="btn btn-primary" type="button" onClick={() => void save()} disabled={saving}>
             Save
           </button>
-          <button className="btn" type="button" onClick={() => void downloadA4Pdf(`${live.number}.pdf`)}>
+          <button
+            className="btn btn-primary"
+            type="button"
+            onClick={() => void runPdf("save")}
+            disabled={!!pdfBusy}
+          >
             Download PDF
           </button>
-          <button className="btn" type="button" onClick={() => window.print()}>
-            Print
+          <button className="btn" type="button" onClick={() => void runPdf("print")} disabled={!!pdfBusy}>
+            Print / Open
           </button>
           <button
             className="btn"
             type="button"
-            onClick={() => void shareDocument(live.number, `${live.title} · ${live.amountInWords}`)}
+            onClick={() => void runPdf("share")}
+            disabled={!!pdfBusy}
           >
-            Share
+            Share PDF
           </button>
           {live.type === "quotation" && id ? (
             <button
