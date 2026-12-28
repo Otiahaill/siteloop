@@ -12,7 +12,7 @@ import { PdfToast } from "../components/PdfToast";
 import { useSession } from "../session";
 
 function emptyItem(): LineItem {
-  return { id: crypto.randomUUID(), description: "", qty: 1, unit: "No.", rateCents: 0 };
+  return { id: crypto.randomUUID(), description: "", qty: 1, unit: "pcs", rateCents: 0 };
 }
 
 export function DocumentBuilderPage() {

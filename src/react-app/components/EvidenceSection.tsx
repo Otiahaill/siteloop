@@ -99,13 +99,19 @@ export function EvidenceSection({ jobId }: { jobId: string }) {
     try {
       const recorder = await createRecorder();
       recorderRef.current = recorder;
-      recorder.start();
+      await recorder.start();
       setRecording(true);
       setElapsed(0);
       if (timerRef.current) window.clearInterval(timerRef.current);
       timerRef.current = window.setInterval(() => setElapsed((value) => value + 1), 1000);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Microphone access was denied or is unavailable.");
+      setError(
+        e instanceof Error && e.message === "MICROPHONE_PERMISSION"
+          ? "Allow microphone access in the prompt, then tap Record again."
+          : e instanceof Error
+            ? e.message
+            : "Microphone access was denied or is unavailable.",
+      );
     }
   }
 

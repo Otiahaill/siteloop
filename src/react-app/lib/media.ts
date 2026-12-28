@@ -179,6 +179,9 @@ export async function optimizeImage(file: File): Promise<OptimizedImage> {
 
 // ---------- audio recording (Web Audio / MediaRecorder, both platforms) ----------
 
+import { Capacitor } from "@capacitor/core";
+import { createNativeRecorder } from "./record-native";
+
 export interface Recording {
   blob: Blob;
   mimeType: string;
@@ -212,6 +215,7 @@ export interface Recorder {
 }
 
 export async function createRecorder(): Promise<Recorder> {
+  if (Capacitor.isNativePlatform()) return createNativeRecorder();
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   const candidates = [
     "audio/opus;codecs=opus",
