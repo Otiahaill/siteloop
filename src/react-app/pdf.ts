@@ -11,9 +11,9 @@ export async function renderA4PdfBlob(): Promise<Blob> {
   if (!node) throw new Error("Preview is not ready");
   const previousTransform = node.style.transform;
   node.style.transform = "none";
-  const canvas = await html2canvas(node, { scale: 2, backgroundColor: "#ffffff", useCORS: true });
+  const canvas = await html2canvas(node, { scale: 3, backgroundColor: "#ffffff", useCORS: true });
   node.style.transform = previousTransform;
-  const image = canvas.toDataURL("image/jpeg", 0.92);
+  const image = canvas.toDataURL("image/jpeg", 0.95);
   const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
   pdf.addImage(image, "JPEG", 0, 0, 210, 297);
   return pdf.output("blob");

@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { formatDate } from "../../shared/money";
 import type { Branding, DocumentRecord, Job } from "../../shared/types";
@@ -7,6 +7,7 @@ import { del, patch, post } from "../api";
 import { useCache } from "../cache-context";
 import { DocumentPreview } from "../components/DocumentPreview";
 import { JobBadge, initials } from "../components/ui";
+import { PdfToast } from "../components/PdfToast";
 import { savePdf } from "../lib/pdf-actions";
 import { useSession } from "../session";
 
@@ -17,6 +18,7 @@ export function JobDetailPage() {
   const navigate = useNavigate();
   const job = (id && (cache.jobsById[id] || cache.jobs?.find((item) => item.id === id))) || null;
   const roster = cache.technicians ?? [];
+  const [pdfNote, setPdfNote] = useState<string | null>(null);
 
   useEffect(() => {
     if (!id) return;
@@ -31,7 +33,8 @@ export function JobDetailPage() {
 
   return (
     <div className="stack">
-      <div className="topbar">
+    <PdfToast message={pdfNote} onClose={() => setPdfNote(null)} />
+    <div className="topbar">
         <div>
           <div className="crumbs">
             Jobs / <span className="mono">{job.code}</span>
@@ -144,7 +147,7 @@ export function JobDetailPage() {
           </section>
         </div>
         <div className="stack">
-          <PreviewPane invoice={invoice} branding={branding} job={job} />
+          <PreviewPane invoice={invoice} branding={branding} job={job} onPdfDone={(msg) => setPdfNote(msg)} />
         </div>
       </div>
       <button
@@ -152,9 +155,9 @@ export function JobDetailPage() {
         type="button"
         onClick={() => {
           if (invoice) {
-            void savePdf(`${invoice.number}.pdf`).catch((error) => {
-              alert(error instanceof Error ? error.message : "Could not generate the PDF.");
-            });
+            void savePdf(`${invoice.number}.pdf`)
+              .then((result) => setPdfNote(result.message))
+              .catch((error) => setPdfNote(error instanceof Error ? error.message : "Could not generate the PDF."));
           } else navigate(`/documents/new?type=job_card&jobId=${job.id}`);
         }}
       >
@@ -164,7 +167,7 @@ export function JobDetailPage() {
   );
 }
 
-function PreviewPane({ invoice, branding, job }: { invoice: DocumentRecord | null; branding: Branding; job: Job }) {
+function PreviewPane({ invoice, branding, job, onPdfDone }: { invoice: DocumentRecord | null; branding: Branding; job: Job; onPdfDone: (message: string) => void }) {
   if (!invoice) {
     return (
       <div className="card">
@@ -180,9 +183,15 @@ function PreviewPane({ invoice, branding, job }: { invoice: DocumentRecord | nul
     <div className="preview-shell">
       <div className="preview-toolbar">
         <strong>LIVE INVOICE PREVIEW (A4)</strong>
-        <button className="btn btn-primary" type="button" onClick={() => void savePdf(`${invoice.number}.pdf`).catch((error) => {
-          alert(error instanceof Error ? error.message : "Could not generate the PDF.");
-        })}>
+        <button
+          className="btn btn-primary"
+          type="button"
+          onClick={() => {
+            void savePdf(`${invoice.number}.pdf`)
+              .then((result) => onPdfDone(result.message))
+              .catch((error) => onPdfDone(error instanceof Error ? error.message : "Could not generate the PDF."));
+          }}
+        >
           Generate PDF
         </button>
       </div>

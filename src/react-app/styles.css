@@ -852,3 +852,32 @@ input, textarea, select { touch-action: manipulation; }
   cursor: pointer;
 }
 .contact-chip.active { border-color: var(--amber); background: var(--amber); color: var(--amber-ink); font-weight: 600; }
+
+/* PDF action toast: centered completion card */
+.pdf-toast {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: min(92vw, 440px);
+  padding: 16px 20px;
+  border-radius: 16px;
+  background: #15191e;
+  color: #f2f1ec;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.4);
+  font-weight: 600;
+  font-size: 15px;
+}
+.pdf-toast-close {
+  background: none;
+  border: none;
+  color: #f2f1ec;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
+}

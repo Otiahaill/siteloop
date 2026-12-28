@@ -7,8 +7,8 @@ import { isNativeApp } from "./capacitor";
  *  - PWA/Chrome: anchor download, Web Share API, window.print().
  *  - Android (Capacitor): @capacitor/filesystem for a genuine saved .pdf,
  *    @capacitor/share for the Android share sheet, and the PdfOpen native
- *    plugin to hand the file to the user's PDF viewer (which exposes Android's
- *    print service). Never a screenshot or a link.
+ *    plugin's print() to launch Android's system print dialog (PrintManager).
+ * Never a screenshot or a link.
  */
 
 export type PdfAction = "save" | "share" | "print";
@@ -48,10 +48,10 @@ export async function savePdf(filename: string): Promise<PdfActionResult> {
   const blob = await renderA4PdfBlob();
   if (!isNativeApp()) {
     pwaDownloadPdf(filename, blob);
-    return { ok: true, message: "PDF downloaded." };
+    return { ok: true, message: `Download complete — ${filename}` };
   }
   const uri = await writePdfToDevice(blob, "documents", filename);
-  return { ok: true, message: `Saved ${filename} to the app Documents folder.`, path: uri };
+  return { ok: true, message: `PDF saved to Documents — ${filename}`, path: uri };
 }
 
 /** Share the actual PDF file (Android share sheet / Web Share API). */
@@ -74,11 +74,10 @@ export async function sharePdf(filename: string, title: string, text: string): P
 }
 
 /**
- * Open/print: on Android the generated PDF is handed to the user's PDF viewer
- * (which offers Android's print service). In the browser, the classic print
- * dialog prints the on-screen document.
+ * Print: PWA uses the browser print dialog; Android launches the system print
+ * dialog (PrintManager) with the generated PDF as the print job.
  */
-export async function openPdf(filename: string): Promise<PdfActionResult> {
+export async function printPdf(filename: string): Promise<PdfActionResult> {
   const blob = await renderA4PdfBlob();
   if (!isNativeApp()) {
     window.print();
@@ -86,7 +85,7 @@ export async function openPdf(filename: string): Promise<PdfActionResult> {
   }
   const uri = await writePdfToDevice(blob, "cache", filename);
   const { registerPlugin } = await import("@capacitor/core");
-  const PdfOpen = registerPlugin<{ open(options: { path: string }): Promise<{ ok: boolean }> }>("PdfOpen");
-  await PdfOpen.open({ path: uri });
-  return { ok: true, message: "PDF opened — use the viewer's Print option to print.", path: uri };
+  const PdfOpen = registerPlugin<{ print(options: { path: string }): Promise<{ ok: boolean }> }>("PdfOpen");
+  await PdfOpen.print({ path: uri });
+  return { ok: true, message: "Sent to Android's print service.", path: uri };
 }

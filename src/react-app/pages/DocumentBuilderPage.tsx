@@ -7,7 +7,8 @@ import { patch, post } from "../api";
 import { useCache } from "../cache-context";
 import { DocumentPreview } from "../components/DocumentPreview";
 import { TemplatePicker } from "../components/TemplatePicker";
-import { openPdf, savePdf, sharePdf } from "../lib/pdf-actions";
+import { savePdf, sharePdf, printPdf } from "../lib/pdf-actions";
+import { PdfToast } from "../components/PdfToast";
 import { useSession } from "../session";
 
 function emptyItem(): LineItem {
@@ -178,7 +179,7 @@ export function DocumentBuilderPage() {
           ? await savePdf(filename)
           : kind === "share"
             ? await sharePdf(filename, live.number, `${live.title} · ${live.amountInWords}`)
-            : await openPdf(filename);
+            : await printPdf(filename);
       setPdfNote(result.message);
     } catch (error) {
       setPdfNote(error instanceof Error ? error.message : "Could not generate the PDF.");
@@ -189,7 +190,7 @@ export function DocumentBuilderPage() {
 
   return (
     <div className="stack">
-      <p className="note small">{pdfNote ?? ""}</p>
+      <PdfToast message={pdfNote} onClose={() => setPdfNote(null)} />
       <div className="topbar">
         <div>
           <div className="crumbs">Document builder</div>
@@ -208,7 +209,7 @@ export function DocumentBuilderPage() {
             Download PDF
           </button>
           <button className="btn" type="button" onClick={() => void runPdf("print")} disabled={!!pdfBusy}>
-            Print / Open
+            Print
           </button>
           <button
             className="btn"
