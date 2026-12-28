@@ -19,8 +19,7 @@
     {
       "binding": "DB",
       "database_name": "siteloop",
-      "database_id": "REPLACE_WITH_NEW_SITELOOP_D1_ID",
-      // ^ Run: wrangler d1 create siteloop (owner's Cloudflare account) and paste the returned database_id here.
+      "database_id": "559f746d-a7e5-4b5e-85ae-7c13400692ef",
       "migrations_dir": "drizzle"
     }
   ],

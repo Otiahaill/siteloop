@@ -14,6 +14,7 @@
     "db:migrate:remote": "wrangler d1 migrations apply siteloop --remote",
     "db:seed:local": "wrangler d1 execute siteloop --local --file=./scripts/hemprod-seed.sql",
     "db:seed:remote": "wrangler d1 execute siteloop --remote --file=./scripts/hemprod-seed.sql",
+    "db:migrate:from-siteledger": "bash scripts/migrate-from-siteledger.sh siteledger siteloop",
     "deploy": "npm run build && wrangler deploy",
     "check": "npm run typecheck && npm run build",
     "cap:sync": "npm run build && cap sync",
