@@ -1,10 +1,6 @@
-import { Capacitor, registerPlugin } from "@capacitor/core";
+import { Capacitor } from "@capacitor/core";
 import { Contacts } from "@capacitor-community/contacts";
 import { dedupePhones, type PickedContact } from "./contact-picker";
-
-const ContactPicker = registerPlugin<{
-  pick(): Promise<{ contact?: { name?: string; phones?: string[]; emails?: string[]; address?: string } }>;
-}>("ContactPicker");
 
 export type NativePickOutcome =
   | { status: "picked"; contact: PickedContact }
@@ -17,18 +13,6 @@ const first = (value: string | null | undefined): string => (value ?? "").trim()
 /** Native Android/iOS contact picker via the community plugin; web falls back to the browser picker. */
 export async function pickNativeContact(): Promise<NativePickOutcome> {
   if (!Capacitor.isNativePlatform()) return { status: "unsupported" };
-  try {
-    // System contact picker via the native plugin (most reliable on Android).
-    const result = await ContactPicker.pick();
-    const c = result?.contact;
-    if (!c) return { status: "cancelled" };
-    const name = (c.name ?? "").trim();
-    const phones = dedupePhones(c.phones ?? []);
-    const emails = (c.emails ?? []).map((e) => e.trim()).filter(Boolean);
-    return { status: "picked", contact: { name, phones, email: emails[0] ?? "", address: c.address ?? "" } };
-  } catch {
-    // fall through to the community plugin
-  }
   try {
     const permission = await Contacts.requestPermissions();
     const state = permission?.contacts;
