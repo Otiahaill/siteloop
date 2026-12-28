@@ -25,6 +25,8 @@ export function DocumentBuilderPage() {
   const cachedDoc = id ? cache.documentsById[id] ?? cache.documents?.find((item) => item.id === id) ?? null : null;
   const [doc, setDoc] = useState<DocumentRecord | null>(cachedDoc);
   const [saving, setSaving] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState<string | null>(null);
+  const [pdfNote, setPdfNote] = useState<string | null>(null);
   const loadedId = useRef<string | null>(id ?? null);
   const draftReady = useRef(Boolean(id && cachedDoc));
   const dirty = useRef(false);
@@ -161,9 +163,6 @@ export function DocumentBuilderPage() {
       setSaving(false);
     }
   }
-
-  const [pdfBusy, setPdfBusy] = useState<string | null>(null);
-  const [pdfNote, setPdfNote] = useState<string | null>(null);
 
   async function runPdf(kind: "save" | "share" | "print") {
     if (!live) {
