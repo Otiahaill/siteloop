@@ -8,7 +8,7 @@ import { useEffect } from "react";
 export function PdfToast({ message, onClose }: { message: string | null; onClose: () => void }) {
   useEffect(() => {
     if (!message) return;
-    const timer = setTimeout(onClose, 4500);
+    const timer = setTimeout(onClose, 5200);
     return () => clearTimeout(timer);
   }, [message, onClose]);
 
