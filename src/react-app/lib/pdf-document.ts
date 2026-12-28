@@ -3,7 +3,7 @@
  * selectable/searchable text, vector lines and tables; only logos, stamps and
  * signatures are embedded as images. No rasterised screenshot.
  */
-import jsPDF from "jspdf";
+import jsPDF, { type TextOptionsLight } from "jspdf";
 import { formatDate, formatMoney, lineAmountCents } from "../../shared/money";
 import { DOCUMENT_TYPE_LABEL } from "../../shared/types";
 import type { Branding, DocumentRecord, Job, Technician } from "../../shared/types";
@@ -43,6 +43,11 @@ function pdfNew(): jsPDF {
   return new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
 }
 
+/** jsPDF.text rejects non-strings (e.g. numeric qty/unit) — normalise here. */
+function txt(pdf: jsPDF, text: unknown, x: number, y: number, options?: TextOptionsLight) {
+  return pdf.text(String(text ?? ""), x, y, options);
+}
+
 const PAGE_W = 210;
 const PAGE_H = 297;
 const MARGIN = 14;
@@ -73,7 +78,7 @@ function textBlock(
   pdf.setTextColor(...rgb(opts.color ?? "#22262b"));
   const leading = opts.leading ?? size * 0.42;
   const lines = pdf.splitTextToSize(text, width);
-  lines.forEach((line: string, i: number) => pdf.text(line, x, y + i * leading));
+  lines.forEach((line: string, i: number) => txt(pdf,line, x, y + i * leading));
   return y + lines.length * leading + 1.5;
 }
 
@@ -82,7 +87,7 @@ function kicker(ctx: Ctx, text: string, x: number, y: number, color: string): nu
   pdf.setFontSize(7.2);
   pdf.setFont("helvetica", "bold");
   pdf.setTextColor(...rgb(color));
-  pdf.text(text.toUpperCase(), x, y);
+  txt(pdf,text.toUpperCase(), x, y);
   return y + 4;
 }
 
@@ -118,7 +123,7 @@ function lineItemsTable(ctx: Ctx, x: number, y: number, width: number, numbered:
   pdf.rect(x, y, width, 7, "F");
   headers.forEach((label, i) => {
     const px = xPositions[i] + (i >= 2 ? cols[i] - 2 : 2);
-    pdf.text(label, px, y + 4.8, i >= 2 ? { align: "right" } : undefined);
+    txt(pdf,label, px, y + 4.8, i >= 2 ? { align: "right" } : undefined);
   });
 
   let yy = y + 7;
@@ -134,13 +139,13 @@ function lineItemsTable(ctx: Ctx, x: number, y: number, width: number, numbered:
       pdf.rect(x, yy, width, rowH, "F");
     }
     if (numbered) {
-      pdf.text(String(idx + 1).padStart(2, "0"), xPositions[0] + 2, yy + rowH / 2 + 0.8, { align: "center" });
+      txt(pdf,String(idx + 1).padStart(2, "0"), xPositions[0] + 2, yy + rowH / 2 + 0.8, { align: "center" });
     }
-    lines.forEach((line: string, li: number) => pdf.text(line, xPositions[1] + 2, yy + 4 + li * 3.8));
-    pdf.text(String(item.qty), xPositions[2] + cols[2] - 2, yy + rowH / 2 + 0.8, { align: "right" });
-    pdf.text(item.unit || "-", xPositions[3] + 2, yy + rowH / 2 + 0.8);
-    pdf.text(formatMoney(item.rateCents), xPositions[4] + cols[4] - 2, yy + rowH / 2 + 0.8, { align: "right" });
-    pdf.text(formatMoney(lineAmountCents(item)), xPositions[5] + cols[5] - 2, yy + rowH / 2 + 0.8, { align: "right" });
+    lines.forEach((line: string, li: number) => txt(pdf,line, xPositions[1] + 2, yy + 4 + li * 3.8));
+    txt(pdf,String(item.qty), xPositions[2] + cols[2] - 2, yy + rowH / 2 + 0.8, { align: "right" });
+    txt(pdf,item.unit || "-", xPositions[3] + 2, yy + rowH / 2 + 0.8);
+    txt(pdf,formatMoney(item.rateCents), xPositions[4] + cols[4] - 2, yy + rowH / 2 + 0.8, { align: "right" });
+    txt(pdf,formatMoney(lineAmountCents(item)), xPositions[5] + cols[5] - 2, yy + rowH / 2 + 0.8, { align: "right" });
     pdf.setDrawColor(...rgb("#d8d2c6"));
     pdf.setLineWidth(0.2);
     pdf.line(x, yy + rowH, x + width, yy + rowH);
@@ -164,8 +169,8 @@ function totalsBlock(ctx: Ctx, x: number, y: number, colW: number): number {
     pdf.setFont("helvetica", opts.bold ? "bold" : "normal");
     pdf.setFontSize(opts.size ?? 9);
     pdf.setTextColor(...rgb(opts.color ?? "#22262b"));
-    pdf.text(label, x, y + 5.2);
-    pdf.text(value, x + colW, y + 5.2, { align: "right" });
+    txt(pdf,label, x, y + 5.2);
+    txt(pdf,value, x + colW, y + 5.2, { align: "right" });
     return y + 6.4;
   };
   let yy = y;
@@ -190,8 +195,8 @@ function paymentDetails(ctx: Ctx, x: number, y: number, width: number): number {
     ctx.pdf.setFontSize(8.4);
     ctx.pdf.setFont("helvetica", "normal");
     ctx.pdf.setTextColor(...rgb("#22262b"));
-    ctx.pdf.text(label, x, yy);
-    ctx.pdf.text(value, x + width, yy, { align: "right" });
+    txt(ctx.pdf, label, x, yy);
+    txt(ctx.pdf, value, x + width, yy, { align: "right" });
   };
   if (branding.mpesaPaybill) row("M-Pesa Paybill", branding.mpesaPaybill);
   if (branding.mpesaTill) row("M-Pesa Till", branding.mpesaTill);
@@ -222,8 +227,8 @@ function signOff(
     pdf.setFontSize(8.8);
     pdf.setFont("helvetica", "bold");
     pdf.setTextColor(...rgb("#22262b"));
-    pdf.text(doc.signatoryName || "Authorised signatory", x, yy + 4);
-    if (doc.signatoryTitle) pdf.text(doc.signatoryTitle, x, yy + 7.5);
+    txt(pdf,doc.signatoryName || "Authorised signatory", x, yy + 4);
+    if (doc.signatoryTitle) txt(pdf,doc.signatoryTitle, x, yy + 7.5);
     const rightX = x + half + 6;
     yy = kicker(ctx, "Client acceptance & official stamp", rightX, y, ctx.palette.primary);
     if (ctx.images.stamp) {
@@ -235,8 +240,8 @@ function signOff(
     pdf.setFontSize(8.8);
     pdf.setFont("helvetica", "bold");
     pdf.setTextColor(...rgb("#22262b"));
-    pdf.text(doc.clientRepresentative || "Client Representative", rightX, yy + 4);
-    pdf.text("Name, Signature & Date", rightX, yy + 7.5);
+    txt(pdf,doc.clientRepresentative || "Client Representative", rightX, yy + 4);
+    txt(pdf,"Name, Signature & Date", rightX, yy + 7.5);
     return y + 40;
   }
 
@@ -251,8 +256,8 @@ function signOff(
   pdf.setFontSize(8.8);
   pdf.setFont("helvetica", "bold");
   pdf.setTextColor(...rgb("#22262b"));
-  pdf.text(doc.signatoryName || "Authorised signatory", x, yy + 4);
-  if (doc.signatoryTitle) pdf.text(doc.signatoryTitle, x, yy + 7.5);
+  txt(pdf,doc.signatoryName || "Authorised signatory", x, yy + 4);
+  if (doc.signatoryTitle) txt(pdf,doc.signatoryTitle, x, yy + 7.5);
   yy = Math.max(yy, y + 34);
   if (!hideStamp) {
     const rightX = x + leftW + 6;
@@ -272,16 +277,16 @@ function footer(ctx: Ctx, y = PAGE_H - 14): void {
   pdf.setFontSize(7.6);
   pdf.setFont("helvetica", "bold");
   pdf.setTextColor(...rgb("#22262b"));
-  pdf.text(ctx.branding.companyName, MARGIN, y);
+  txt(pdf,ctx.branding.companyName, MARGIN, y);
   const details = [ctx.branding.address, ctx.branding.phone, ctx.branding.email, ctx.branding.website]
     .filter(Boolean)
     .join("  ·  ");
   pdf.setFont("helvetica", "normal");
   pdf.setTextColor(...rgb("#5b626b"));
-  pdf.text(details, MARGIN, y + 3.6);
+  txt(pdf,details, MARGIN, y + 3.6);
   pdf.setFontSize(6.8);
   pdf.setTextColor(...rgb("#8a9099"));
-  pdf.text(DOCUMENT_TYPE_LABEL[ctx.doc.type], PAGE_W - MARGIN, y, { align: "right" });
+  txt(pdf,DOCUMENT_TYPE_LABEL[ctx.doc.type], PAGE_W - MARGIN, y, { align: "right" });
 }
 
 function metaBand(
@@ -296,26 +301,26 @@ function metaBand(
   const doc = ctx.doc;
   const clientName = doc.recipientName || doc.client?.companyName || "Client";
   pdfSet(ctx, 9.2, "bold", "#22262b");
-  ctx.pdf.text(clientName, x, yy + 4);
+  txt(ctx.pdf, clientName, x, yy + 4);
   yy += 6;
   const address = doc.recipientAddress || doc.client?.address || "";
   if (address) {
     pdfSet(ctx, 8.4, "normal", "#22262b");
-    ctx.pdf.text(address, x, yy + 3.4);
+    txt(ctx.pdf, address, x, yy + 3.4);
     yy += 6;
   }
   if (doc.client?.kraPin) {
     pdfSet(ctx, 8.4, "normal", "#22262b");
-    ctx.pdf.text(`PIN: ${doc.client.kraPin}`, x, yy + 3.4);
+    txt(ctx.pdf, `PIN: ${doc.client.kraPin}`, x, yy + 3.4);
     yy += 6;
   }
   const gridW = 90;
   let gy = y + 1;
   rows.forEach(([label, value]) => {
     pdfSet(ctx, 7, "normal", "#5b626b");
-    ctx.pdf.text(label.toUpperCase(), x + width - gridW, gy);
+    txt(ctx.pdf, label.toUpperCase(), x + width - gridW, gy);
     pdfSet(ctx, 8.6, "bold", "#22262b");
-    ctx.pdf.text(value, x + width, gy, { align: "right" });
+    txt(ctx.pdf, value, x + width, gy, { align: "right" });
     gy += 6.6;
   });
   rule(ctx, x, y + 30, width, "#d8d2c6");
@@ -349,7 +354,7 @@ function pdfTable(ctx: Ctx, x: number, y: number, width: number, headers: string
   pdf.setFillColor(...rgb(ctx.palette.primary));
   pdf.rect(x, y, width, 7, "F");
   headers.forEach((h, i) => {
-    pdf.text(h, i === 0 ? x + 2 : x + width - 2, y + 4.8, i === 0 ? undefined : { align: "right" });
+    txt(pdf,h, i === 0 ? x + 2 : x + width - 2, y + 4.8, i === 0 ? undefined : { align: "right" });
   });
   let yy = y + 7;
   rows.forEach((row, r) => {
@@ -361,7 +366,7 @@ function pdfTable(ctx: Ctx, x: number, y: number, width: number, headers: string
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#22262b"));
     row.forEach((cell, i) => {
-      pdf.text(cell, i === 0 ? x + 2 : x + width - 2, yy + 4.4, i === 0 ? undefined : { align: "right" });
+      txt(pdf,cell, i === 0 ? x + 2 : x + width - 2, yy + 4.4, i === 0 ? undefined : { align: "right" });
     });
     pdf.setDrawColor(...rgb("#d8d2c6"));
     pdf.setLineWidth(0.2);
@@ -543,34 +548,34 @@ function drawHeaderA(ctx: Ctx, blankLetter: boolean): void {
   pdf.setFontSize(14);
   pdf.setFont("helvetica", "bold");
   pdf.setTextColor(...rgb("#ffffff"));
-  pdf.text(ctx.branding.companyName, MARGIN + 20, 14);
+  txt(pdf,ctx.branding.companyName, MARGIN + 20, 14);
   if (ctx.branding.tagline) {
     pdf.setFontSize(7.8);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#e8e4dc"));
-    pdf.text(ctx.branding.tagline, MARGIN + 20, 19);
+    txt(pdf,ctx.branding.tagline, MARGIN + 20, 19);
   }
   if (!blankLetter) {
     pdf.setFontSize(8);
     pdf.setFont("helvetica", "bold");
     pdf.setTextColor(...rgb("#ffffff"));
-    pdf.text(kickerFor(ctx.doc), MARGIN, 26);
+    txt(pdf,kickerFor(ctx.doc), MARGIN, 26);
     pdf.setFontSize(18);
-    pdf.text(headingFor(ctx.doc), MARGIN, 31.5);
+    txt(pdf,headingFor(ctx.doc), MARGIN, 31.5);
     pdf.setFontSize(8.5);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#e8e4dc"));
-    pdf.text(ctx.doc.number, PAGE_W - MARGIN, 14, { align: "right" });
+    txt(pdf,ctx.doc.number, PAGE_W - MARGIN, 14, { align: "right" });
     pdf.setFontSize(7.5);
-    pdf.text(formatDate(ctx.doc.issueDate), PAGE_W - MARGIN, 19, { align: "right" });
+    txt(pdf,formatDate(ctx.doc.issueDate), PAGE_W - MARGIN, 19, { align: "right" });
   } else {
     pdf.setFontSize(8);
     pdf.setFont("helvetica", "bold");
     pdf.setTextColor(...rgb("#ffffff"));
-    pdf.text("OFFICIAL STATIONERY", MARGIN, 26);
+    txt(pdf,"OFFICIAL STATIONERY", MARGIN, 26);
     pdf.setFontSize(8);
     pdf.setFont("helvetica", "normal");
-    pdf.text(
+    txt(pdf,
       [ctx.branding.address, ctx.branding.phone, ctx.branding.email, ctx.branding.website, ctx.branding.kraPin ? `KRA PIN ${ctx.branding.kraPin}` : ""]
         .filter(Boolean)
         .join("  ·  "),
@@ -594,12 +599,12 @@ function drawHeaderB(ctx: Ctx, blankLetter: boolean): void {
   pdf.setFontSize(11);
   pdf.setFont("helvetica", "bold");
   pdf.setTextColor(...rgb("#22262b"));
-  pdf.text(ctx.branding.companyName, x, 16);
+  txt(pdf,ctx.branding.companyName, x, 16);
   if (ctx.branding.tagline) {
     pdf.setFontSize(7.5);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#5b626b"));
-    pdf.text(ctx.branding.tagline, x, 20);
+    txt(pdf,ctx.branding.tagline, x, 20);
   }
   if (ctx.images.logo) pdf.addImage(ctx.images.logo, "PNG", x, 24, 14, 14);
   pdf.setDrawColor(...rgb(palette.accent));
@@ -609,24 +614,24 @@ function drawHeaderB(ctx: Ctx, blankLetter: boolean): void {
     pdf.setFontSize(7.5);
     pdf.setFont("helvetica", "bold");
     pdf.setTextColor(...rgb(palette.primary));
-    pdf.text(`DOC // ${ctx.doc.number}`, x, 52);
+    txt(pdf,`DOC // ${ctx.doc.number}`, x, 52);
     pdf.setFontSize(15);
     pdf.setFont("helvetica", "bold");
     pdf.setTextColor(...rgb("#22262b"));
-    pdf.text(headingFor(ctx.doc), x, 59);
+    txt(pdf,headingFor(ctx.doc), x, 59);
     pdf.setFontSize(8);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#5b626b"));
-    pdf.text(formatDate(ctx.doc.issueDate), x, 64);
+    txt(pdf,formatDate(ctx.doc.issueDate), x, 64);
   } else {
     pdf.setFontSize(8.5);
     pdf.setFont("helvetica", "bold");
     pdf.setTextColor(...rgb(palette.primary));
-    pdf.text("OFFICIAL STATIONERY", x, 52);
+    txt(pdf,"OFFICIAL STATIONERY", x, 52);
     pdf.setFontSize(8);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#22262b"));
-    pdf.text([ctx.branding.address, ctx.branding.phone, ctx.branding.email].filter(Boolean).join("  ·  "), x, 57);
+    txt(pdf,[ctx.branding.address, ctx.branding.phone, ctx.branding.email].filter(Boolean).join("  ·  "), x, 57);
   }
 }
 
@@ -638,29 +643,29 @@ function drawHeaderC(ctx: Ctx, blankLetter: boolean): void {
     pdf.setFontSize(17);
     pdf.setFont("helvetica", "bold");
     pdf.setTextColor(...rgb("#22262b"));
-    pdf.text(headingFor(ctx.doc), x, 20);
+    txt(pdf,headingFor(ctx.doc), x, 20);
     pdf.setFontSize(8);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#5b626b"));
-    pdf.text(`${ctx.doc.number} · ${formatDate(ctx.doc.issueDate)}`, x, 25);
+    txt(pdf,`${ctx.doc.number} · ${formatDate(ctx.doc.issueDate)}`, x, 25);
   }
   const rx = PAGE_W - MARGIN - 60;
   pdf.setFontSize(9.5);
   pdf.setFont("helvetica", "bold");
   pdf.setTextColor(...rgb("#22262b"));
-  pdf.text(ctx.branding.companyName, rx, 14);
+  txt(pdf,ctx.branding.companyName, rx, 14);
   if (ctx.branding.tagline) {
     pdf.setFontSize(7.5);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#5b626b"));
-    pdf.text(ctx.branding.tagline, rx, 18);
+    txt(pdf,ctx.branding.tagline, rx, 18);
   }
   if (ctx.images.logo) pdf.addImage(ctx.images.logo, "PNG", rx, 21, 24, 12);
   const contactLines = [ctx.branding.address, ctx.branding.phone, ctx.branding.email, ctx.branding.website].filter(Boolean);
   pdf.setFontSize(7.5);
   pdf.setFont("helvetica", "normal");
   pdf.setTextColor(...rgb("#5b626b"));
-  contactLines.forEach((line, i) => pdf.text(line, rx, 38 + i * 4));
+  contactLines.forEach((line, i) => txt(pdf,line, rx, 38 + i * 4));
   pdf.setDrawColor(...rgb(ctx.palette.accent));
   pdf.setLineWidth(1.4);
   pdf.line(x, 46, x + 30, 46);
@@ -684,12 +689,12 @@ function drawHeaderD(ctx: Ctx, blankLetter: boolean): void {
   pdf.setFontSize(11);
   pdf.setFont("helvetica", "bold");
   pdf.setTextColor(...rgb("#22262b"));
-  pdf.text(ctx.branding.companyName, sx, 20);
+  txt(pdf,ctx.branding.companyName, sx, 20);
   if (ctx.branding.tagline) {
     pdf.setFontSize(7.5);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#5b626b"));
-    pdf.text(ctx.branding.tagline, sx, 24);
+    txt(pdf,ctx.branding.tagline, sx, 24);
   }
   if (ctx.images.logo) pdf.addImage(ctx.images.logo, "PNG", sx, 28, 24, 12);
   let sy = 50;
@@ -707,7 +712,7 @@ function drawHeaderD(ctx: Ctx, blankLetter: boolean): void {
   pdf.setFontSize(7.8);
   pdf.setFont("helvetica", "normal");
   pdf.setTextColor(...rgb("#3a3f45"));
-  lines.forEach((line, i) => pdf.text(line, sx, sy + 1 + i * 4));
+  lines.forEach((line, i) => txt(pdf,line, sx, sy + 1 + i * 4));
   sy += lines.length * 4 + 6;
   if (!blankLetter) {
     if (ctx.images.stamp) pdf.addImage(ctx.images.stamp, "PNG", sx, sy, 40, 16);
@@ -715,7 +720,7 @@ function drawHeaderD(ctx: Ctx, blankLetter: boolean): void {
       pdf.setFontSize(9);
       pdf.setFont("helvetica", "bold");
       pdf.setTextColor(...rgb(palette.primary));
-      pdf.text(ctx.branding.companyName, sx, sy + 8);
+      txt(pdf,ctx.branding.companyName, sx, sy + 8);
     }
   }
   // main column
@@ -725,15 +730,15 @@ function drawHeaderD(ctx: Ctx, blankLetter: boolean): void {
     pdf.setFontSize(7.5);
     pdf.setFont("helvetica", "bold");
     pdf.setTextColor(...rgb(palette.primary));
-    pdf.text(kickerFor(ctx.doc), mx, 16);
+    txt(pdf,kickerFor(ctx.doc), mx, 16);
     pdf.setFontSize(15);
     pdf.setFont("helvetica", "bold");
     pdf.setTextColor(...rgb("#22262b"));
-    pdf.text(headingFor(ctx.doc), mx, 23);
+    txt(pdf,headingFor(ctx.doc), mx, 23);
     pdf.setFontSize(8.5);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#5b626b"));
-    pdf.text(ctx.doc.number, mx + maw, 23, { align: "right" });
+    txt(pdf,ctx.doc.number, mx + maw, 23, { align: "right" });
     pdf.setDrawColor(...rgb("#d8d2c6"));
     pdf.setLineWidth(0.3);
     pdf.line(mx, 27, mx + maw, 27);
@@ -749,12 +754,12 @@ function drawHeaderE(ctx: Ctx, blankLetter: boolean): void {
   pdf.setFontSize(16);
   pdf.setFont("helvetica", "bold");
   pdf.setTextColor(...rgb("#22262b"));
-  pdf.text(ctx.branding.companyName, PAGE_W / 2, 20, { align: "center" });
+  txt(pdf,ctx.branding.companyName, PAGE_W / 2, 20, { align: "center" });
   if (ctx.branding.tagline) {
     pdf.setFontSize(8);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#5b626b"));
-    pdf.text(ctx.branding.tagline, PAGE_W / 2, 24, { align: "center" });
+    txt(pdf,ctx.branding.tagline, PAGE_W / 2, 24, { align: "center" });
   }
   if (ctx.images.logo) pdf.addImage(ctx.images.logo, "PNG", PAGE_W / 2 - 10, 26, 20, 12);
   const contacts = [ctx.branding.address, ctx.branding.phone, ctx.branding.email, ctx.branding.website]
@@ -763,7 +768,7 @@ function drawHeaderE(ctx: Ctx, blankLetter: boolean): void {
   pdf.setFontSize(7.5);
   pdf.setFont("helvetica", "normal");
   pdf.setTextColor(...rgb("#5b626b"));
-  pdf.text(contacts, PAGE_W / 2, 46, { align: "center" });
+  txt(pdf,contacts, PAGE_W / 2, 46, { align: "center" });
   pdf.setDrawColor(...rgb("#22262b"));
   pdf.setLineWidth(0.6);
   pdf.line(MARGIN, 50, PAGE_W - MARGIN, 50);
@@ -775,13 +780,13 @@ function drawHeaderE(ctx: Ctx, blankLetter: boolean): void {
     pdf.setFontSize(8);
     pdf.setFont("helvetica", "bold");
     pdf.setTextColor(...rgb("#ffffff"));
-    pdf.text(kickerFor(ctx.doc), MARGIN + 4, 64);
+    txt(pdf,kickerFor(ctx.doc), MARGIN + 4, 64);
     pdf.setFontSize(13);
-    pdf.text(headingFor(ctx.doc), MARGIN + 4, 72);
+    txt(pdf,headingFor(ctx.doc), MARGIN + 4, 72);
     pdf.setFontSize(8);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#ffffff"));
-    pdf.text(`NO. ${ctx.doc.number}   DATE ${formatDate(ctx.doc.issueDate)}`, PAGE_W - MARGIN - 4, 64, { align: "right" });
+    txt(pdf,`NO. ${ctx.doc.number}   DATE ${formatDate(ctx.doc.issueDate)}`, PAGE_W - MARGIN - 4, 64, { align: "right" });
     pdf.setFontSize(9);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#22262b"));
@@ -789,7 +794,7 @@ function drawHeaderE(ctx: Ctx, blankLetter: boolean): void {
     pdf.setFontSize(9);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#22262b"));
-    pdf.text(ctx.branding.companyName.toUpperCase(), PAGE_W / 2, 150, { align: "center" });
+    txt(pdf,ctx.branding.companyName.toUpperCase(), PAGE_W / 2, 150, { align: "center" });
   }
 }
 
@@ -829,11 +834,11 @@ export async function buildDocumentPdfBlob(input: DocumentPdfInput): Promise<Blo
     pdf.setFontSize(34);
     pdf.setFont("helvetica", "bold");
     pdf.setTextColor(...rgb("#e6e1d6"));
-    pdf.text(branding.companyName.toUpperCase(), PAGE_W / 2, PAGE_H / 2 - 8, { align: "center" });
+    txt(pdf,branding.companyName.toUpperCase(), PAGE_W / 2, PAGE_H / 2 - 8, { align: "center" });
     pdf.setFontSize(11);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#b8b2a6"));
-    pdf.text(branding.tagline || "", PAGE_W / 2, PAGE_H / 2 + 2, { align: "center" });
+    txt(pdf,branding.tagline || "", PAGE_W / 2, PAGE_H / 2 + 2, { align: "center" });
   } else if (doc.type === "letterhead") {
     drawLetterBody(ctx, tpl === "D" ? 60 : tpl === "E" ? 82 : 58);
   } else if (doc.type === "job_card") {
