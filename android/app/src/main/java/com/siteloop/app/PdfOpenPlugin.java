@@ -5,11 +5,15 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.pdf.PdfDocument;
 import android.graphics.pdf.PdfRenderer;
+import android.graphics.pdf.PageSize;
 import android.os.Bundle;
+import android.os.CancellationSignal;
 import android.os.ParcelFileDescriptor;
+import android.print.LayoutResultCallback;
 import android.print.PageRange;
 import android.print.PrintAttributes;
 import android.print.PrintDocumentAdapter;
+import android.print.PrintDocumentInfo;
 import android.print.PrintManager;
 import android.print.WriteResultCallback;
 import com.getcapacitor.JSObject;
@@ -18,6 +22,7 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -86,19 +91,16 @@ public class PdfOpenPlugin extends Plugin {
         @Override
         public void onWrite(
                 PageRange[] pages,
-                PrintAttributes attributes,
-                WriteResultCallback callback,
-                Bundle extras) {
+                ParcelFileDescriptor destination,
+                CancellationSignal cancellation,
+                WriteResultCallback callback) {
             ParcelFileDescriptor input = null;
-            ParcelFileDescriptor output = null;
             PdfRenderer renderer = null;
             PdfDocument document = null;
+            FileOutputStream out = null;
             try {
                 input = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
                 renderer = new PdfRenderer(input);
-                File tmp = File.createTempFile("siteloop-print-", ".pdf", getContext().getCacheDir());
-                output = ParcelFileDescriptor.open(
-                        tmp, ParcelFileDescriptor.MODE_READ_WRITE | ParcelFileDescriptor.MODE_CREATE);
                 document = new PdfDocument();
 
                 int total = renderer.getPageCount();
@@ -119,7 +121,8 @@ public class PdfOpenPlugin extends Plugin {
                     source.close();
                     bitmap.recycle();
                 }
-                document.writeTo(output.getFileDescriptor());
+                out = new FileOutputStream(destination);
+                document.writeTo(out);
                 document.close();
                 document = null;
                 callback.onWriteFinished(pages);
@@ -129,9 +132,9 @@ public class PdfOpenPlugin extends Plugin {
                 }
                 callback.onWriteFailed(e.getMessage());
             } finally {
+                if (out != null) { try { out.close(); } catch (Exception ignored) {} }
                 if (renderer != null) { try { renderer.close(); } catch (Exception ignored) {} }
                 if (input != null) { try { input.close(); } catch (Exception ignored) {} }
-                if (output != null) { try { output.close(); } catch (Exception ignored) {} }
             }
         }
 
