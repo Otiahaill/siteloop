@@ -1,11 +1,6 @@
 package com.siteloop.app;
 
 import android.content.Context;
-import android.graphics.Bitmap;
-import android.graphics.Canvas;
-import android.graphics.pdf.PdfDocument;
-import android.graphics.pdf.PdfRenderer;
-import android.graphics.pdf.PageSize;
 import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.ParcelFileDescriptor;
@@ -21,16 +16,16 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
-import java.io.IOException;
-import java.util.ArrayList;
-import java.util.List;
+import java.io.InputStream;
+import java.io.OutputStream;
 
 /**
- * Native PDF print: launches Android's system print dialog (PrintManager) with
- * the generated PDF as the print job. Pages are re-rendered at print resolution
- * into a print-ready PDF via PdfRenderer -> PdfDocument. No viewer app, no
- * screenshot, no links.
+ * Native PDF print: launches Android's system print dialog (PrintManager) and
+ * hands the generated PDF to it as the print job. The file is copied to the
+ * print document descriptor as-is, so the PDF keeps its vector text and
+ * quality. No viewer app, no screenshot, no re-rendering.
  */
 @CapacitorPlugin(name = "PdfOpen")
 public class PdfOpenPlugin extends Plugin {
@@ -75,16 +70,7 @@ public class PdfOpenPlugin extends Plugin {
                 CancellationSignal cancellation,
                 LayoutResultCallback callback,
                 Bundle extras) {
-            try {
-                int pages = countPages();
-                if (pages <= 0) {
-                    callback.onLayoutFailed("No pages");
-                    return;
-                }
-                callback.onLayoutFinished(null, true);
-            } catch (Exception e) {
-                callback.onLayoutFailed(e.getMessage());
-            }
+            callback.onLayoutFinished(null, true);
         }
 
         @Override
@@ -93,80 +79,20 @@ public class PdfOpenPlugin extends Plugin {
                 ParcelFileDescriptor destination,
                 CancellationSignal cancellation,
                 WriteResultCallback callback) {
-            ParcelFileDescriptor input = null;
-            PdfRenderer renderer = null;
-            PdfDocument document = null;
-            FileOutputStream out = null;
-            try {
-                input = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
-                renderer = new PdfRenderer(input);
-                document = new PdfDocument();
-
-                int total = renderer.getPageCount();
-                float dpi = 200f;
-                int[] wanted = resolvePages(pages, total);
-                for (int index : wanted) {
-                    if (index < 0 || index >= total) continue;
-                    PdfRenderer.Page source = renderer.openPage(index);
-                    PdfDocument.Page target =
-                            document.newPage(new PageSize(source.getWidth(), source.getHeight()));
-                    int width = Math.max(1, Math.round(source.getWidth() * dpi / 72f));
-                    int height = Math.max(1, Math.round(source.getHeight() * dpi / 72f));
-                    Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-                    source.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT);
-                    Canvas canvas = target.getCanvas();
-                    canvas.drawBitmap(bitmap, 0, 0, null);
-                    target.finish();
-                    source.close();
-                    bitmap.recycle();
+            try (InputStream in = new FileInputStream(file);
+                 OutputStream out = new FileOutputStream(destination.getFileDescriptor())) {
+                byte[] buffer = new byte[64 * 1024];
+                int read;
+                while ((read = in.read(buffer)) > 0) {
+                    out.write(buffer, 0, read);
                 }
-                out = new FileOutputStream(destination.getFileDescriptor());
-                document.writeTo(out);
-                document.close();
-                document = null;
                 callback.onWriteFinished(pages);
             } catch (Exception e) {
-                if (document != null) {
-                    try { document.close(); } catch (Exception ignored) {}
-                }
                 callback.onWriteFailed(e.getMessage());
-            } finally {
-                if (out != null) { try { out.close(); } catch (Exception ignored) {} }
-                if (renderer != null) { try { renderer.close(); } catch (Exception ignored) {} }
-                if (input != null) { try { input.close(); } catch (Exception ignored) {} }
             }
         }
 
         @Override
         public void onFinish() {}
-
-        private int countPages() throws IOException {
-            ParcelFileDescriptor pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
-            try (PdfRenderer renderer = new PdfRenderer(pfd)) {
-                return renderer.getPageCount();
-            }
-        }
-
-        private int[] resolvePages(PageRange[] pages, int total) {
-            List<Integer> selected = new ArrayList<>();
-            if (pages == null || pages.length == 0) {
-                for (int i = 0; i < total; i++) selected.add(i);
-                return toArray(selected);
-            }
-            for (PageRange range : pages) {
-                if (range.getStart() == PageRange.ALL_PAGES) {
-                    for (int i = 0; i < total; i++) selected.add(i);
-                    break;
-                }
-                for (int i = range.getStart(); i <= range.getEnd() && i < total; i++) selected.add(i);
-            }
-            return toArray(selected);
-        }
-
-        private int[] toArray(List<Integer> values) {
-            int[] arr = new int[values.size()];
-            for (int i = 0; i < arr.length; i++) arr[i] = values.get(i);
-            return arr;
-        }
     }
 }
