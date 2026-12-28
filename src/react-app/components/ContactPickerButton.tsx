@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { Capacitor } from "@capacitor/core";
 import { isContactPickerSupported, parseVCard, pickPhoneContact, type PickedContact } from "../lib/contact-picker";
+import { pickNativeContact } from "../lib/contacts-native";
 
 type FieldName = "name" | "contactPerson" | "companyName" | "email" | "address" | "phone" | "notes";
 
@@ -27,7 +29,8 @@ export function ContactPickerButton({ kind }: { kind: "client" | "technician" })
   const [primary, setPrimary] = useState("");
   const [chipHost, setChipHost] = useState<HTMLElement | null>(null);
   const [message, setMessage] = useState("");
-  const native = isContactPickerSupported();
+  const isNative = Capacitor.isNativePlatform();
+  const webPicker = !isNative && isContactPickerSupported();
 
   const form = () => anchor.current?.closest("form") ?? null;
 
@@ -88,7 +91,15 @@ export function ContactPickerButton({ kind }: { kind: "client" | "technician" })
 
   async function onPick() {
     setMessage("");
-    if (native) {
+    if (isNative) {
+      const outcome = await pickNativeContact();
+      if (outcome.status === "picked" && outcome.contact) apply(outcome.contact);
+      else if (outcome.status === "denied")
+        setMessage("Contacts permission is denied. Allow contacts in Settings, or type the details.");
+      else if (outcome.status === "unsupported") fileInput.current?.click();
+      return;
+    }
+    if (webPicker) {
       try {
         const contact = await pickPhoneContact();
         if (contact) apply(contact);
@@ -122,7 +133,7 @@ export function ContactPickerButton({ kind }: { kind: "client" | "technician" })
       <button className="btn contact-pick-btn" type="button" onClick={() => void onPick()}>
         <span aria-hidden="true">👤</span> Pick from contacts
       </button>
-      {!native ? <span className="muted contact-pick-hint">Opens a saved contact card (.vcf)</span> : null}
+      {!isNative && !webPicker ? <span className="muted contact-pick-hint">Opens a saved contact card (.vcf)</span> : null}
       {message ? <span className="muted contact-pick-hint">{message}</span> : null}
       <input
         ref={fileInput}
