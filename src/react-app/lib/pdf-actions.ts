@@ -50,9 +50,10 @@ export async function savePdf(
   doc: DocumentRecord,
   branding: Branding,
   job?: Job | null,
-  technicians: Technician[] = []
+  technicians: Technician[] = [],
+  pdfBlob?: Blob
 ): Promise<PdfActionResult> {
-  const blob = await renderA4PdfBlob(doc, branding, job, technicians);
+  const blob = pdfBlob ?? (await renderA4PdfBlob(doc, branding, job, technicians));
   if (!isNativeApp()) {
     pwaDownloadPdf(filename, blob);
     return { ok: true, message: `Download complete — ${filename}` };
@@ -69,9 +70,10 @@ export async function sharePdf(
   job: Job | null,
   technicians: Technician[],
   title: string,
-  text: string
+  text: string,
+  pdfBlob?: Blob
 ): Promise<PdfActionResult> {
-  const blob = await renderA4PdfBlob(doc, branding, job, technicians);
+  const blob = pdfBlob ?? (await renderA4PdfBlob(doc, branding, job, technicians));
   if (!isNativeApp()) {
     const how = await pwaSharePdf(filename, blob, title, text);
     return {
@@ -97,12 +99,21 @@ export async function printPdf(
   doc: DocumentRecord,
   branding: Branding,
   job?: Job | null,
-  technicians: Technician[] = []
+  technicians: Technician[] = [],
+  pdfBlob?: Blob
 ): Promise<PdfActionResult> {
-  const blob = await renderA4PdfBlob(doc, branding, job, technicians);
+  const blob = pdfBlob ?? (await renderA4PdfBlob(doc, branding, job, technicians));
   if (!isNativeApp()) {
-    window.print();
-    return { ok: true, message: "Print dialog opened." };
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.target = "_blank";
+    a.rel = "noopener";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    return { ok: true, message: "PDF opened — use your viewer’s Print button." };
   }
   const uri = await writePdfToDevice(blob, "cache", filename);
   const { registerPlugin } = await import("@capacitor/core");
