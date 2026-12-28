@@ -13,6 +13,7 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
 import java.util.Base64;
+import kotlin.io.readBytes;
 
 /**
  * Native audio recorder (Android MediaRecorder -> AAC/M4A or AMR/3GP).
@@ -35,7 +36,9 @@ public class RecordPlugin extends Plugin {
         }
         if (ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             activity.requestPermissions(new String[] { Manifest.permission.RECORD_AUDIO }, 1001);
-            call.resolve("permission");
+            JSObject needsPermission = new JSObject();
+            needsPermission.put("needsPermission", true);
+            call.resolve(needsPermission);
             return;
         }
         try {

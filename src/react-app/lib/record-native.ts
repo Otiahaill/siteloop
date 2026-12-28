@@ -2,7 +2,7 @@ import { registerPlugin } from "@capacitor/core";
 import type { Recorder, Recording } from "./media";
 
 const Record = registerPlugin<{
-  start(): Promise<void | string>;
+  start(): Promise<void | { needsPermission?: boolean }>;
   stop(): Promise<{ base64: string; mimeType: string; durationMs: number; bytes: number }>;
 }>("Record");
 
@@ -23,7 +23,7 @@ export async function createNativeRecorder(): Promise<Recorder> {
   return {
     start: async () => {
       const out = await Record.start();
-      if (typeof out === "string") throw new Error("MICROPHONE_PERMISSION");
+      if (out && typeof out === "object" && out.needsPermission) throw new Error("MICROPHONE_PERMISSION");
     },
     stop: () =>
       Record.stop().then((r) => {
