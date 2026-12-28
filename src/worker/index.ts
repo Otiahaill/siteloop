@@ -14,14 +14,16 @@ import {
   verifyPassword,
   verifySessionValue,
 } from "./crypto";
-import { mapBranding, mapClient, mapDocument, mapJob, mapTechnician } from "./db/map";
+import { mapBranding, mapClient, mapDocument, mapJob, mapMedia, mapNote, mapTechnician } from "./db/map";
 import {
   branding,
   clients,
   documents,
   jobAssignments,
   jobs,
+  media,
   memberships,
+  notes,
   organizations,
   sequences,
   sessions,
@@ -1372,6 +1374,157 @@ app.delete("/api/branding/logo", async (c) => {
   await db.update(branding).set({ logoKey: null, logoDataUrl: null }).where(eq(branding.organizationId, org));
   const updated = await db.select().from(branding).where(eq(branding.organizationId, org)).get();
   return c.json(mapBranding(updated!));
+});
+
+// ---------- job evidence: images, voice notes and text notes ----------
+
+app.get("/api/jobs/:id/media", async (c) => {
+  const org = c.get("organizationId");
+  const jobId = c.req.param("id");
+  const job = await dbOf(c.env).select().from(jobs).where(and(eq(jobs.id, jobId), eq(jobs.organizationId, org))).get();
+  if (!job) return c.json({ error: "Job not found." }, 404);
+  const rows = await dbOf(c.env).select().from(media).where(eq(media.jobId, jobId)).orderBy(desc(media.createdAt));
+  return c.json(rows.map(mapMedia));
+});
+
+app.post("/api/jobs/:id/media", async (c) => {
+  const org = c.get("organizationId");
+  const jobId = c.req.param("id");
+  const job = await dbOf(c.env).select().from(jobs).where(and(eq(jobs.id, jobId), eq(jobs.organizationId, org))).get();
+  if (!job) return c.json({ error: "Job not found." }, 404);
+  if (!c.env.UPLOADS) return c.json({ error: "Storage is not configured." }, 500);
+  const form = await c.req.formData();
+  const file = form.get("file");
+  const kind = String(form.get("kind") ?? "");
+  const isImage = kind === "image";
+  const isAudio = kind === "audio";
+  if (!(file instanceof File) || (!isImage && !isAudio)) return c.json({ error: "A file and a kind are required." }, 400);
+  const maxBytes = isImage ? 20_000_000 : 30_000_000;
+  if (file.size > maxBytes) return c.json({ error: isImage ? "Image must be under 20 MB." : "Audio must be under 30 MB." }, 413);
+  const rawMime = (file.type || "").split(";")[0].trim().toLowerCase();
+  const mime = rawMime === "audio/x-m4a" ? "audio/mp4" : rawMime === "audio/x-wav" ? "audio/wav" : rawMime;
+  const allowed = isImage
+    ? ["image/jpeg", "image/png", "image/webp", "image/avif"]
+    : ["audio/mpeg", "audio/mp4", "audio/webm", "audio/ogg", "audio/opus", "audio/wav", "audio/x-wav", "audio/aac", "audio/3gpp"];
+  if (!allowed.includes(mime))
+    return c.json({ error: isAudio ? "That audio format isn't supported. Try recording again." : "Unsupported file type." }, 415);
+  const id = newId("media");
+  const extension = (mime.split("/")[1] || "bin").replace("quicktime", "mov");
+  const key = `${org}/media/${jobId}/${id}.${extension}`;
+  const thumb = form.get("thumb");
+  const thumbBlob =
+    thumb && typeof (thumb as File).arrayBuffer === "function" ? (thumb as File) : null;
+  try {
+    await c.env.UPLOADS.put(key, new Uint8Array(await file.arrayBuffer()), {
+      httpMetadata: { contentType: mime },
+    });
+    let thumbKey: string | null = null;
+    let thumbBytes: number | null = null;
+    if (isImage && thumbBlob && thumbBlob.size > 0) {
+      thumbKey = `${key}.thumb`;
+      thumbBytes = thumbBlob.size;
+      await c.env.UPLOADS.put(thumbKey, new Uint8Array(await thumbBlob.arrayBuffer()), {
+        httpMetadata: { contentType: thumbBlob.type || "image/webp" },
+      });
+    }
+    const row = (
+      await dbOf(c.env)
+        .insert(media)
+        .values({
+          id,
+          organizationId: org,
+          jobId,
+          kind,
+          storageKey: key,
+          thumbKey,
+          mimeType: mime,
+          bytes: file.size,
+          thumbBytes,
+          width: form.get("width") ? Number(form.get("width")) : null,
+          height: form.get("height") ? Number(form.get("height")) : null,
+          durationMs: form.get("durationMs") ? Number(form.get("durationMs")) : null,
+          createdAt: new Date().toISOString(),
+          createdBy: c.get("userId"),
+        })
+        .returning()
+    )[0];
+    return c.json(mapMedia(row));
+  } catch (error) {
+    console.error(JSON.stringify({ message: "media upload failed", error: String(error) }));
+    return c.json({ error: "Upload failed." }, 500);
+  }
+});
+
+app.get("/api/media/:id", async (c) => {
+  const org = c.get("organizationId");
+  const row = await dbOf(c.env).select().from(media).where(eq(media.id, c.req.param("id"))).get();
+  if (!row || row.organizationId !== org) return c.json({ error: "Not found." }, 404);
+  const key = c.req.query("variant") === "thumb" ? row.thumbKey || row.storageKey : row.storageKey;
+  if (!key) return c.json({ error: "Not found." }, 404);
+  const object = await c.env.UPLOADS.get(key);
+  if (!object) return c.json({ error: "File missing." }, 404);
+  c.header("Cache-Control", "private, max-age=86400");
+  return new Response(object.body, {
+    headers: { "Content-Type": row.mimeType, "Content-Length": String(object.size) },
+  });
+});
+
+app.delete("/api/media/:id", async (c) => {
+  const org = c.get("organizationId");
+  const id = c.req.param("id");
+  const row = await dbOf(c.env).select().from(media).where(eq(media.id, id)).get();
+  if (!row || row.organizationId !== org) return c.json({ error: "Not found." }, 404);
+  try {
+    if (row.storageKey) await c.env.UPLOADS.delete(row.storageKey);
+    if (row.thumbKey) await c.env.UPLOADS.delete(row.thumbKey);
+  } catch (error) {
+    console.error(JSON.stringify({ message: "media delete failed", error: String(error) }));
+  }
+  await dbOf(c.env).delete(media).where(eq(media.id, id));
+  return c.json({ ok: true });
+});
+
+app.get("/api/jobs/:id/notes", async (c) => {
+  const org = c.get("organizationId");
+  const jobId = c.req.param("id");
+  const job = await dbOf(c.env).select().from(jobs).where(and(eq(jobs.id, jobId), eq(jobs.organizationId, org))).get();
+  if (!job) return c.json({ error: "Job not found." }, 404);
+  const rows = await dbOf(c.env).select().from(notes).where(eq(notes.jobId, jobId)).orderBy(desc(notes.createdAt));
+  return c.json(rows.map(mapNote));
+});
+
+app.post("/api/jobs/:id/notes", async (c) => {
+  const org = c.get("organizationId");
+  const jobId = c.req.param("id");
+  const job = await dbOf(c.env).select().from(jobs).where(and(eq(jobs.id, jobId), eq(jobs.organizationId, org))).get();
+  if (!job) return c.json({ error: "Job not found." }, 404);
+  const body = await c.req.json().catch(() => null);
+  const text = typeof (body as any)?.body === "string" ? (body as any).body.trim() : "";
+  if (!text) return c.json({ error: "Note text is required." }, 400);
+  if (text.length > 10000) return c.json({ error: "Note is too long (max 10000 characters)." }, 413);
+  const row = (
+    await dbOf(c.env)
+      .insert(notes)
+      .values({
+        id: newId("note"),
+        organizationId: org,
+        jobId,
+        body: text,
+        createdAt: new Date().toISOString(),
+        createdBy: c.get("userId"),
+      })
+      .returning()
+  )[0];
+  return c.json(mapNote(row));
+});
+
+app.delete("/api/notes/:id", async (c) => {
+  const org = c.get("organizationId");
+  const id = c.req.param("id");
+  const row = await dbOf(c.env).select().from(notes).where(eq(notes.id, id)).get();
+  if (!row || row.organizationId !== org) return c.json({ error: "Not found." }, 404);
+  await dbOf(c.env).delete(notes).where(eq(notes.id, id));
+  return c.json({ ok: true });
 });
 
 app.notFound(async (c) => {

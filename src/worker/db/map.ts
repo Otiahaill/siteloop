@@ -155,3 +155,33 @@ export function mapDocument(row: DocumentRow, extras?: Partial<DocumentRecord>):
     ...extras,
   };
 }
+
+export function mapMedia(row: any) {
+  return {
+    id: row.id,
+    organizationId: row.organizationId,
+    jobId: row.jobId,
+    kind: row.kind,
+    mimeType: row.mimeType,
+    bytes: row.bytes,
+    thumbBytes: row.thumbBytes ?? null,
+    width: row.width ?? null,
+    height: row.height ?? null,
+    durationMs: row.durationMs ?? null,
+    createdAt: row.createdAt,
+    createdBy: row.createdBy,
+    url: `/api/media/${row.id}`,
+    thumbUrl: row.thumbKey ? `/api/media/${row.id}?variant=thumb` : null,
+  };
+}
+
+export function mapNote(row: any) {
+  return {
+    id: row.id,
+    organizationId: row.organizationId,
+    jobId: row.jobId,
+    body: row.body,
+    createdAt: row.createdAt,
+    createdBy: row.createdBy,
+  };
+}

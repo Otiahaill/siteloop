@@ -8,6 +8,7 @@ import { useCache } from "../cache-context";
 import { DocumentPreview } from "../components/DocumentPreview";
 import { JobBadge, initials } from "../components/ui";
 import { PdfToast } from "../components/PdfToast";
+import { EvidenceSection } from "../components/EvidenceSection";
 import { savePdf } from "../lib/pdf-actions";
 import { useSession } from "../session";
 
@@ -65,6 +66,8 @@ export function JobDetailPage() {
           </select>
         </div>
       </div>
+
+      <EvidenceSection jobId={job.id} />
 
       <div className="grid-2">
         <div className="stack">

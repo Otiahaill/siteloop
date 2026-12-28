@@ -198,3 +198,33 @@ export const sequences = sqliteTable("sequences", {
   kind: text("kind").notNull(),
   nextNumber: integer("next_number").notNull(),
 });
+
+export const media = sqliteTable("media", {
+  id: text("id").primaryKey(),
+  organizationId: text("organization_id").notNull(),
+  jobId: text("job_id").notNull(),
+  kind: text("kind").notNull(),
+  storageKey: text("storage_key").notNull(),
+  thumbKey: text("thumb_key"),
+  mimeType: text("mime_type").notNull(),
+  bytes: integer("bytes").notNull(),
+  thumbBytes: integer("thumb_bytes"),
+  width: integer("width"),
+  height: integer("height"),
+  durationMs: integer("duration_ms"),
+  createdAt: text("created_at").notNull(),
+  createdBy: text("created_by").notNull(),
+}, (table) => [
+  index("media_job").on(table.jobId),
+]);
+
+export const notes = sqliteTable("notes", {
+  id: text("id").primaryKey(),
+  organizationId: text("organization_id").notNull(),
+  jobId: text("job_id").notNull(),
+  body: text("body").notNull(),
+  createdAt: text("created_at").notNull(),
+  createdBy: text("created_by").notNull(),
+}, (table) => [
+  index("notes_job").on(table.jobId),
+]);
