@@ -13,7 +13,6 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
 import java.util.Base64;
-import kotlin.io.readBytes;
 
 /**
  * Native audio recorder (Android MediaRecorder -> AAC/M4A or AMR/3GP).
@@ -88,7 +87,13 @@ public class RecordPlugin extends Plugin {
         recorder.release();
         recorder = null;
         try {
-            byte[] bytes = file.readBytes();
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            try (java.io.FileInputStream in = new java.io.FileInputStream(file)) {
+                while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            }
+            byte[] bytes = bos.toByteArray();
             JSObject result = new JSObject();
             result.put("base64", Base64.getEncoder().encodeToString(bytes));
             result.put("mimeType", Build.VERSION.SDK_INT >= 26 ? "audio/mp4" : "audio/3gp");
