@@ -155,7 +155,7 @@ export function JobDetailPage() {
         type="button"
         onClick={() => {
           if (invoice) {
-            void savePdf(`${invoice.number}.pdf`)
+            void savePdf(`${invoice.number}.pdf`, invoice, branding, job, job.technicians ?? [])
               .then((result) => setPdfNote(result.message))
               .catch((error) => setPdfNote(error instanceof Error ? error.message : "Could not generate the PDF."));
           } else navigate(`/documents/new?type=job_card&jobId=${job.id}`);
@@ -187,7 +187,7 @@ function PreviewPane({ invoice, branding, job, onPdfDone }: { invoice: DocumentR
           className="btn btn-primary"
           type="button"
           onClick={() => {
-            void savePdf(`${invoice.number}.pdf`)
+            void savePdf(`${invoice.number}.pdf`, invoice, branding, job, job.technicians ?? [])
               .then((result) => onPdfDone(result.message))
               .catch((error) => onPdfDone(error instanceof Error ? error.message : "Could not generate the PDF."));
           }}

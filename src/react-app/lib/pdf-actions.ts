@@ -1,5 +1,6 @@
 import { pwaDownloadPdf, pwaSharePdf, renderA4PdfBlob } from "../pdf";
 import { isNativeApp } from "./capacitor";
+import type { Branding, DocumentRecord, Job, Technician } from "../../shared/types";
 
 /**
  * Platform-aware PDF actions (spec §9). One shared generation pipeline
@@ -44,8 +45,14 @@ async function writePdfToDevice(blob: Blob, directory: "documents" | "cache", fi
 }
 
 /** Download/save a genuine PDF for the current platform. */
-export async function savePdf(filename: string): Promise<PdfActionResult> {
-  const blob = await renderA4PdfBlob();
+export async function savePdf(
+  filename: string,
+  doc: DocumentRecord,
+  branding: Branding,
+  job?: Job | null,
+  technicians: Technician[] = []
+): Promise<PdfActionResult> {
+  const blob = await renderA4PdfBlob(doc, branding, job, technicians);
   if (!isNativeApp()) {
     pwaDownloadPdf(filename, blob);
     return { ok: true, message: `Download complete — ${filename}` };
@@ -55,8 +62,16 @@ export async function savePdf(filename: string): Promise<PdfActionResult> {
 }
 
 /** Share the actual PDF file (Android share sheet / Web Share API). */
-export async function sharePdf(filename: string, title: string, text: string): Promise<PdfActionResult> {
-  const blob = await renderA4PdfBlob();
+export async function sharePdf(
+  filename: string,
+  doc: DocumentRecord,
+  branding: Branding,
+  job: Job | null,
+  technicians: Technician[],
+  title: string,
+  text: string
+): Promise<PdfActionResult> {
+  const blob = await renderA4PdfBlob(doc, branding, job, technicians);
   if (!isNativeApp()) {
     const how = await pwaSharePdf(filename, blob, title, text);
     return {
@@ -77,8 +92,14 @@ export async function sharePdf(filename: string, title: string, text: string): P
  * Print: PWA uses the browser print dialog; Android launches the system print
  * dialog (PrintManager) with the generated PDF as the print job.
  */
-export async function printPdf(filename: string): Promise<PdfActionResult> {
-  const blob = await renderA4PdfBlob();
+export async function printPdf(
+  filename: string,
+  doc: DocumentRecord,
+  branding: Branding,
+  job?: Job | null,
+  technicians: Technician[] = []
+): Promise<PdfActionResult> {
+  const blob = await renderA4PdfBlob(doc, branding, job, technicians);
   if (!isNativeApp()) {
     window.print();
     return { ok: true, message: "Print dialog opened." };

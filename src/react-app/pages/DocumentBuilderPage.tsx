@@ -172,14 +172,20 @@ export function DocumentBuilderPage() {
     }
     setPdfBusy(kind);
     setPdfNote(null);
+    if (!branding) {
+      setPdfNote("Branding is not ready yet — try again in a moment.");
+      return;
+    }
     try {
+      const job = jobs.find((j) => j.id === live.jobId) ?? null;
+      const technicians = job?.technicians ?? [];
       const filename = `${live.number}.pdf`;
       const result =
         kind === "save"
-          ? await savePdf(filename)
+          ? await savePdf(filename, live, branding, job, technicians)
           : kind === "share"
-            ? await sharePdf(filename, live.number, `${live.title} · ${live.amountInWords}`)
-            : await printPdf(filename);
+            ? await sharePdf(filename, live, branding, job, technicians, live.number, `${live.title} · ${live.amountInWords}`)
+            : await printPdf(filename, live, branding, job, technicians);
       setPdfNote(result.message);
     } catch (error) {
       setPdfNote(error instanceof Error ? error.message : "Could not generate the PDF.");

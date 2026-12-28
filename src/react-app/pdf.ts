@@ -1,22 +1,19 @@
-import html2canvas from "html2canvas";
-import { jsPDF } from "jspdf";
+import { buildDocumentPdfBlob } from "./lib/pdf-document";
+import type { Branding, DocumentRecord, Job, Technician } from "../shared/types";
 
 /**
  * Shared PDF generation (both PWA and native shell).
- * The on-screen A4 preview (#a4-document) is rasterised once into a single
- * multi-use PDF blob; save / share / print on every platform reuse that blob.
+ * The PDF is generated ONCE as a vector document — real text and vector
+ * tables; only logos/stamps/signatures are images — and every action reuses
+ * that blob. See lib/pdf-document.ts for the layout.
  */
-export async function renderA4PdfBlob(): Promise<Blob> {
-  const node = document.getElementById("a4-document");
-  if (!node) throw new Error("Preview is not ready");
-  const previousTransform = node.style.transform;
-  node.style.transform = "none";
-  const canvas = await html2canvas(node, { scale: 3, backgroundColor: "#ffffff", useCORS: true });
-  node.style.transform = previousTransform;
-  const image = canvas.toDataURL("image/jpeg", 0.95);
-  const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
-  pdf.addImage(image, "JPEG", 0, 0, 210, 297);
-  return pdf.output("blob");
+export async function renderA4PdfBlob(
+  document: DocumentRecord,
+  branding: Branding,
+  job?: Job | null,
+  technicians: Technician[] = []
+): Promise<Blob> {
+  return buildDocumentPdfBlob({ document, branding, job, technicians });
 }
 
 /** PWA/Chrome: classic blob download via a temporary anchor. */
@@ -39,7 +36,7 @@ export async function pwaSharePdf(
   filename: string,
   blob: Blob,
   title: string,
-  text: string,
+  text: string
 ): Promise<"pdf" | "text" | "link"> {
   const file = new File([blob], filename, { type: "application/pdf" });
   if (navigator.canShare?.({ files: [file] })) {
@@ -52,4 +49,8 @@ export async function pwaSharePdf(
   }
   window.open(`https://wa.me/?text=${encodeURIComponent(`${title}\n${text}`)}`, "_blank", "noopener,noreferrer");
   return "link";
+}
+
+export function pwaPrint(): void {
+  window.print();
 }
