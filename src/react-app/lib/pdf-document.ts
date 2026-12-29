@@ -2,12 +2,18 @@
  * Vector PDF generation (spec §9.4): the exported PDF is a real PDF with
  * selectable/searchable text, vector lines and tables; only logos, stamps and
  * signatures are embedded as images. No rasterised screenshot.
+ *
+ * Layout is flow-based: every block draws through `ctx.y` (the current
+ * baseline cursor) and calls `ensure()` before it paints, so content that no
+ * longer fits on the page automatically starts a continuation page with a
+ * compact running header. Nothing is ever drawn below CONTENT_BOTTOM, so text
+ * can no longer collide with the footer or run off the sheet.
  */
 import jsPDF, { type TextOptionsLight } from "jspdf";
 import { formatDate, formatMoney, lineAmountCents } from "../../shared/money";
 import { DOCUMENT_TYPE_LABEL } from "../../shared/types";
-import type { Branding, DocumentRecord, Job, Technician } from "../../shared/types";
-import { buildDocPalette } from "./logo-colors";
+import type { Branding, DocumentRecord, DocumentTemplate, Job, Technician } from "../../shared/types";
+import { buildDocPalette, type DocPalette } from "./logo-colors";
 
 function rgb(hex: string): [number, number, number] {
   const h = hex.replace("#", "");
@@ -43,14 +49,35 @@ function pdfNew(): jsPDF {
   return new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
 }
 
-/** jsPDF.text rejects non-strings (e.g. numeric qty/unit) — normalise here. */
-function txt(pdf: jsPDF, text: unknown, x: number, y: number, options?: TextOptionsLight) {
-  return pdf.text(String(text ?? ""), x, y, options);
-}
-
 const PAGE_W = 210;
 const PAGE_H = 297;
 const MARGIN = 14;
+/** Content may never extend past this line; the footer band lives below it. */
+const CONTENT_BOTTOM = PAGE_H - 25;
+
+interface Frame {
+  /** left edge of the content column */
+  x: number;
+  /** width of the content column */
+  w: number;
+  /** cursor y where the body starts on page 1 (after the letterhead) */
+  top: number;
+  /** cursor y where the body resumes on continuation pages */
+  contTop: number;
+}
+
+/**
+ * Content geometry per template. Template D keeps its 70 mm sidebar, so its
+ * body column starts at x = 80 and is only 116 mm wide; the other templates
+ * use the full 182 mm measure.
+ */
+const FRAMES: Record<DocumentTemplate, Frame> = {
+  A: { x: MARGIN, w: PAGE_W - MARGIN * 2, top: 46, contTop: 22 },
+  B: { x: MARGIN, w: PAGE_W - MARGIN * 2, top: 72, contTop: 24 },
+  C: { x: MARGIN, w: PAGE_W - MARGIN * 2, top: 54, contTop: 22 },
+  D: { x: 80, w: PAGE_W - MARGIN - 80, top: 34, contTop: 24 },
+  E: { x: MARGIN, w: PAGE_W - MARGIN * 2, top: 82, contTop: 24 },
+};
 
 interface Ctx {
   pdf: jsPDF;
@@ -58,37 +85,28 @@ interface Ctx {
   branding: Branding;
   job?: Job | null;
   technicians: Technician[];
-  palette: ReturnType<typeof buildDocPalette>;
+  palette: DocPalette;
   currency: string;
   images: { logo: string | null; stamp: string | null; signature: string | null };
+  tpl: DocumentTemplate;
+  frame: Frame;
+  /** baseline cursor — the single position every flow block draws from */
+  y: number;
 }
 
-function textBlock(
-  ctx: Ctx,
-  text: string,
-  x: number,
-  y: number,
-  width: number,
-  opts: { size?: number; color?: string; leading?: number; bold?: boolean } = {}
-): number {
-  const pdf = ctx.pdf;
-  const size = opts.size ?? 9;
+type Align = "left" | "right" | "center";
+
+// ---------- low-level helpers ----------
+
+/** jsPDF.text rejects non-strings (e.g. numeric qty/unit) — normalise here. */
+function txt(pdf: jsPDF, text: unknown, x: number, y: number, options?: TextOptionsLight) {
+  return pdf.text(String(text ?? ""), x, y, options);
+}
+
+function setFont(pdf: jsPDF, size: number, bold = false, color = "#22262b"): void {
   pdf.setFontSize(size);
-  pdf.setFont("helvetica", opts.bold ? "bold" : "normal");
-  pdf.setTextColor(...rgb(opts.color ?? "#22262b"));
-  const leading = opts.leading ?? size * 0.42;
-  const lines = pdf.splitTextToSize(text, width);
-  lines.forEach((line: string, i: number) => txt(pdf,line, x, y + i * leading));
-  return y + lines.length * leading + 1.5;
-}
-
-function kicker(ctx: Ctx, text: string, x: number, y: number, color: string): number {
-  const pdf = ctx.pdf;
-  pdf.setFontSize(7.2);
-  pdf.setFont("helvetica", "bold");
+  pdf.setFont("helvetica", bold ? "bold" : "normal");
   pdf.setTextColor(...rgb(color));
-  txt(pdf,text.toUpperCase(), x, y);
-  return y + 4;
 }
 
 function rule(ctx: Ctx, x: number, y: number, width: number, color: string, thickness = 0.3): void {
@@ -97,417 +115,585 @@ function rule(ctx: Ctx, x: number, y: number, width: number, color: string, thic
   ctx.pdf.line(x, y, x + width, y);
 }
 
-function lineItemsTable(ctx: Ctx, x: number, y: number, width: number, numbered: boolean): number {
-  const pdf = ctx.pdf;
-  const numericW = 15;
-  const unitW = 17;
-  const rateW = 24;
-  const amountW = 24;
-  const descW = width - (numbered ? 8 : 0) - numericW - unitW - rateW - amountW;
-  const cols = [...(numbered ? [8] : [] as number[]), descW, numericW, unitW, rateW, amountW];
-  const headers = [
-    ...(numbered ? ["#"] : [] as string[]),
-    "DESCRIPTION",
-    "QTY",
-    "UNIT",
-    `RATE (${ctx.currency})`,
-    `AMOUNT (${ctx.currency})`,
-  ];
-  const xPositions = [x];
-  cols.slice(0, -1).forEach((w) => xPositions.push(xPositions[xPositions.length - 1] + w));
+/** Shrinks a string with an ellipsis so it never bleeds out of its column. */
+function fitText(pdf: jsPDF, text: string, maxW: number): string {
+  const value = String(text ?? "");
+  if (maxW <= 0) return "";
+  if (pdf.getTextWidth(value) <= maxW) return value;
+  let lo = 0;
+  let hi = value.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (pdf.getTextWidth(`${value.slice(0, mid)}…`) <= maxW) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo === 0 ? "" : `${value.slice(0, lo).trimEnd()}…`;
+}
 
-  pdf.setFontSize(7.2);
+// ---------- page flow ----------
+
+function newPage(ctx: Ctx): void {
+  ctx.pdf.addPage();
+  drawRunningHeader(ctx);
+  ctx.y = ctx.frame.contTop;
+}
+
+/** Guarantees `h` mm of room below the cursor, starting a new page if needed. */
+function ensure(ctx: Ctx, h: number): void {
+  if (ctx.y + h > CONTENT_BOTTOM) newPage(ctx);
+}
+
+/**
+ * Compact header repeated at the top of every continuation page: a slim
+ * primary band with the company name on the left and the document reference
+ * on the right. Template D also re-paints its full-height sidebar.
+ */
+function drawRunningHeader(ctx: Ctx): void {
+  const pdf = ctx.pdf;
+  const palette = ctx.palette;
+  pdf.setFillColor(...rgb(palette.primary));
+  if (ctx.tpl === "D") {
+    // Sidebar: full height tinted column + primary edge strip + accent cap.
+    pdf.setFillColor(...rgb("#f4f1ea"));
+    pdf.rect(0, 0, 70, PAGE_H, "F");
+    pdf.setFillColor(...rgb(palette.primary));
+    pdf.rect(0, 0, 2.5, PAGE_H, "F");
+    pdf.setFillColor(...rgb(palette.accent));
+    pdf.rect(0, 0, 2.5, 10, "F");
+    pdf.setFillColor(...rgb(palette.primary));
+    pdf.rect(80, 0, ctx.frame.w, 11, "F");
+    pdf.setFontSize(8.4);
+    pdf.setFont("helvetica", "bold");
+    pdf.setTextColor(...rgb("#ffffff"));
+    txt(pdf, ctx.branding.companyName.toUpperCase(), 84, 7.4);
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(7.4);
+    txt(pdf, `${ctx.doc.number} · continued`, 80 + ctx.frame.w - 4, 7.4, { align: "right" });
+    return;
+  }
+  pdf.rect(0, 0, PAGE_W, 12, "F");
+  pdf.setFillColor(...rgb(palette.accent));
+  pdf.rect(0, 12, PAGE_W, 1.2, "F");
+  pdf.setFontSize(9);
   pdf.setFont("helvetica", "bold");
   pdf.setTextColor(...rgb("#ffffff"));
-  pdf.setFillColor(...rgb(ctx.palette.primary));
-  pdf.rect(x, y, width, 7, "F");
-  headers.forEach((label, i) => {
-    const px = xPositions[i] + (i >= 2 ? cols[i] - 2 : 2);
-    txt(pdf,label, px, y + 4.8, i >= 2 ? { align: "right" } : undefined);
+  txt(pdf, ctx.branding.companyName, MARGIN, 8);
+  pdf.setFont("helvetica", "normal");
+  pdf.setFontSize(7.8);
+  txt(pdf, `${headingFor(ctx.doc)} · ${ctx.doc.number} · continued`, PAGE_W - MARGIN, 8, { align: "right" });
+}
+
+// ---------- flow blocks ----------
+
+interface ParagraphOpts {
+  x?: number;
+  w?: number;
+  size?: number;
+  color?: string;
+  leading?: number;
+  bold?: boolean;
+  align?: Align;
+  after?: number;
+}
+
+/** Wrapped body copy that breaks across pages line by line. */
+function paragraph(ctx: Ctx, text: string, opts: ParagraphOpts = {}): void {
+  const pdf = ctx.pdf;
+  const size = opts.size ?? 9;
+  const leading = opts.leading ?? size * 0.46;
+  const x = opts.x ?? ctx.frame.x;
+  const w = opts.w ?? ctx.frame.w;
+  const align = opts.align ?? "left";
+  setFont(pdf, size, opts.bold ?? false, opts.color ?? "#22262b");
+  const lines = pdf.splitTextToSize(String(text ?? ""), w) as string[];
+  for (const line of lines) {
+    ensure(ctx, leading);
+    const px = align === "right" ? x + w : align === "center" ? x + w / 2 : x;
+    txt(pdf, line, px, ctx.y + size * 0.34, align === "left" ? undefined : { align });
+    ctx.y += leading;
+  }
+  if (opts.after) ctx.y += opts.after;
+}
+
+/** Small uppercase section label; advances the cursor (top-based, like all flow blocks). */
+function kickerFlow(ctx: Ctx, text: string, x?: number): void {
+  ensure(ctx, 4.4);
+  const px = x ?? ctx.frame.x;
+  ctx.pdf.setFontSize(7.2);
+  ctx.pdf.setFont("helvetica", "bold");
+  ctx.pdf.setTextColor(...rgb(ctx.palette.primary));
+  txt(ctx.pdf, text.toUpperCase(), px, ctx.y + 2.6);
+  ctx.y += 4.4;
+}
+
+function kicker(ctx: Ctx, text: string, x: number, y: number, color: string): number {
+  const pdf = ctx.pdf;
+  pdf.setFontSize(7.2);
+  pdf.setFont("helvetica", "bold");
+  pdf.setTextColor(...rgb(color));
+  txt(pdf, text.toUpperCase(), x, y);
+  return y + 4;
+}
+
+// ---------- meta band (bill-to + document references) ----------
+
+function metaBand(ctx: Ctx, leftKicker: string, rows: Array<[string, string]>): void {
+  const pdf = ctx.pdf;
+  const x = ctx.frame.x;
+  const w = ctx.frame.w;
+  const gridW = Math.min(90, Math.max(46, w * 0.46));
+  const leftW = w - gridW - 5;
+
+  const clientName = ctx.doc.recipientName || ctx.doc.client?.companyName || "Client";
+  const address = ctx.doc.recipientAddress || ctx.doc.client?.address || "";
+  const pin = ctx.doc.client?.kraPin || "";
+
+  // --- measure both columns so the band never overlaps what follows ---
+  setFont(pdf, 9.2, true);
+  const nameLines = pdf.splitTextToSize(clientName, leftW) as string[];
+  setFont(pdf, 8.4, false);
+  const addressLines = address ? (pdf.splitTextToSize(address, leftW) as string[]) : [];
+  const leftH = 4.4 + nameLines.length * 4.4 + addressLines.length * 4.4 + (pin ? 4.4 : 0);
+  const gridH = rows.length * 6.6 + 1;
+  const bandH = Math.max(leftH, gridH) + 4;
+
+  ensure(ctx, bandH);
+  const top = ctx.y;
+
+  kicker(ctx, leftKicker, x, top + 2.6, ctx.palette.primary);
+  let ly = top + 4.4;
+  setFont(pdf, 9.2, true, "#22262b");
+  for (const line of nameLines) {
+    txt(pdf, line, x, ly + 3.1);
+    ly += 4.4;
+  }
+  if (addressLines.length) {
+    setFont(pdf, 8.4, false, "#3a3f45");
+    for (const line of addressLines) {
+      txt(pdf, line, x, ly + 2.9);
+      ly += 4.4;
+    }
+  }
+  if (pin) {
+    setFont(pdf, 8.4, false, "#3a3f45");
+    txt(pdf, `PIN: ${pin}`, x, ly + 2.9);
+  }
+
+  let gy = top + 1;
+  const gx = x + w - gridW;
+  rows.forEach(([label, value]) => {
+    setFont(pdf, 7, false, "#5b626b");
+    txt(pdf, label.toUpperCase(), gx, gy + 2.6);
+    setFont(pdf, 8.6, true, "#22262b");
+    txt(pdf, fitText(pdf, value, gridW), x + w, gy + 2.6, { align: "right" });
+    gy += 6.6;
   });
 
-  let yy = y + 7;
+  rule(ctx, x, top + bandH, w, "#d8d2c6");
+  ctx.y = top + bandH + 3;
+}
+
+// ---------- line items ----------
+
+interface Column {
+  w: number;
+  align: Align;
+  label: string;
+}
+
+function lineItemsTable(ctx: Ctx, numbered: boolean): void {
+  const pdf = ctx.pdf;
+  const x = ctx.frame.x;
+  const w = ctx.frame.w;
+  const k = w / 182; // scale the numeric columns down for the narrow D column
+  const idxW = numbered ? Math.max(6, 9 * k) : 0;
+  const qtyW = 14 * k;
+  const unitW = 15 * k;
+  const rateW = 29 * k;
+  const amtW = 29 * k;
+  const descW = w - idxW - qtyW - unitW - rateW - amtW;
+
+  const cols: Column[] = [];
+  if (numbered) cols.push({ w: idxW, align: "center", label: "#" });
+  cols.push({ w: descW, align: "left", label: "DESCRIPTION" });
+  cols.push({ w: qtyW, align: "right", label: "QTY" });
+  cols.push({ w: unitW, align: "right", label: "UNIT" });
+  cols.push({ w: rateW, align: "right", label: rateW >= 19 ? `RATE (${ctx.currency})` : "RATE" });
+  cols.push({ w: amtW, align: "right", label: amtW >= 19 ? `AMOUNT (${ctx.currency})` : "AMOUNT" });
+
+  // left edge of each column
+  const left: number[] = [];
+  let acc = x;
+  for (const c of cols) {
+    left.push(acc);
+    acc += c.w;
+  }
+  const descIndex = numbered ? 1 : 0;
+
+  const drawHeaderRow = () => {
+    ensure(ctx, 7 + 6.5);
+    pdf.setFillColor(...rgb(ctx.palette.primary));
+    pdf.rect(x, ctx.y, w, 7, "F");
+    pdf.setFontSize(7.2);
+    pdf.setFont("helvetica", "bold");
+    pdf.setTextColor(...rgb("#ffffff"));
+    cols.forEach((c, i) => {
+      const pad = 1.4;
+      if (c.align === "right") {
+        txt(pdf, fitText(pdf, c.label, c.w - pad * 2), left[i] + c.w - pad, ctx.y + 4.8, { align: "right" });
+      } else if (c.align === "center") {
+        txt(pdf, c.label, left[i] + c.w / 2, ctx.y + 4.8, { align: "center" });
+      } else {
+        txt(pdf, fitText(pdf, c.label, c.w - pad * 2), left[i] + pad, ctx.y + 4.8);
+      }
+    });
+    ctx.y += 7;
+  };
+
+  drawHeaderRow();
+
   ctx.doc.lineItems.forEach((item, idx) => {
     const desc = item.description || "(item)";
-    const lines = pdf.splitTextToSize(desc, descW - 4);
-    const rowH = Math.max(7, lines.length * 3.8 + 3);
+    pdf.setFontSize(8.6);
+    pdf.setFont("helvetica", "normal");
+    const lines = pdf.splitTextToSize(desc, descW - 4) as string[];
+    const lineH = 3.9;
+    const rowH = Math.max(6.6, lines.length * lineH + 2.8);
+
+    if (ctx.y + rowH > CONTENT_BOTTOM) {
+      newPage(ctx);
+      drawHeaderRow();
+    }
+
+    if (idx % 2 === 1) {
+      pdf.setFillColor(...rgb("#f4f1ea"));
+      pdf.rect(x, ctx.y, w, rowH, "F");
+    }
+
+    const mid = ctx.y + rowH / 2 + 1;
     pdf.setFontSize(8.6);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#22262b"));
-    if (idx % 2 === 1) {
-      pdf.setFillColor(...rgb("#f4f1ea"));
-      pdf.rect(x, yy, width, rowH, "F");
-    }
+
     if (numbered) {
-      txt(pdf,String(idx + 1).padStart(2, "0"), xPositions[0] + 2, yy + rowH / 2 + 0.8, { align: "center" });
+      txt(pdf, String(idx + 1).padStart(2, "0"), left[0] + cols[0].w / 2, mid, { align: "center" });
     }
-    lines.forEach((line: string, li: number) => txt(pdf,line, xPositions[1] + 2, yy + 4 + li * 3.8));
-    txt(pdf,String(item.qty), xPositions[2] + cols[2] - 2, yy + rowH / 2 + 0.8, { align: "right" });
-    txt(pdf,item.unit || "-", xPositions[3] + 2, yy + rowH / 2 + 0.8);
-    txt(pdf,formatMoney(item.rateCents), xPositions[4] + cols[4] - 2, yy + rowH / 2 + 0.8, { align: "right" });
-    txt(pdf,formatMoney(lineAmountCents(item)), xPositions[cols.length - 1] + cols[cols.length - 1] - 2, yy + rowH / 2 + 0.8, { align: "right" });
+
+    const firstLine = mid - ((lines.length - 1) * lineH) / 2;
+    lines.forEach((line, li) => txt(pdf, line, left[descIndex] + 2, firstLine + li * lineH));
+
+    const cell = (ci: number, value: string) => {
+      const c = cols[ci];
+      pdf.setFontSize(8.6);
+      pdf.setFont("helvetica", "normal");
+      pdf.setTextColor(...rgb("#22262b"));
+      const text = fitText(pdf, value, c.w - 3);
+      if (c.align === "center") txt(pdf, text, left[ci] + c.w / 2, mid, { align: "center" });
+      else txt(pdf, text, left[ci] + c.w - 1.6, mid, { align: "right" });
+    };
+
+    const base = descIndex + 1;
+    cell(base, String(item.qty));
+    cell(base + 1, item.unit || "—");
+    cell(base + 2, formatMoney(item.rateCents));
+    cell(base + 3, formatMoney(lineAmountCents(item)));
+
     pdf.setDrawColor(...rgb("#d8d2c6"));
     pdf.setLineWidth(0.2);
-    pdf.line(x, yy + rowH, x + width, yy + rowH);
-    yy += rowH;
+    pdf.line(x, ctx.y + rowH, x + w, ctx.y + rowH);
+    ctx.y += rowH;
   });
-  pdf.setDrawColor(...rgb(ctx.palette.primary));
-  pdf.setLineWidth(0.4);
-  pdf.line(x, yy - 0.2, x + width, yy - 0.2);
-  return yy + 2;
+
+  rule(ctx, x, ctx.y - 0.2, w, ctx.palette.primary, 0.4);
+  ctx.y += 3;
 }
 
-function totalsBlock(ctx: Ctx, x: number, y: number, colW: number): number {
-  const pdf = ctx.pdf;
+// ---------- totals ----------
+
+interface TotalRow {
+  label: string;
+  value: string;
+  bold?: boolean;
+  size?: number;
+  color?: string;
+  bar?: boolean;
+}
+
+function totalsRows(ctx: Ctx): TotalRow[] {
   const doc = ctx.doc;
-  const row = (label: string, value: string, opts: { bold?: boolean; color?: string; size?: number; bar?: boolean } = {}) => {
-    if (opts.bar) {
-      pdf.setDrawColor(...rgb(opts.color ?? ctx.palette.primary));
-      pdf.setLineWidth(0.5);
-      pdf.line(x, y, x + colW, y);
-    }
-    pdf.setFont("helvetica", opts.bold ? "bold" : "normal");
-    pdf.setFontSize(opts.size ?? 9);
-    pdf.setTextColor(...rgb(opts.color ?? "#22262b"));
-    txt(pdf,label, x, y + 5.2);
-    txt(pdf,value, x + colW, y + 5.2, { align: "right" });
-    return y + 6.4;
-  };
-  let yy = y;
-  yy = row("Subtotal", formatMoney(doc.subtotalCents));
-  if (doc.discountCents > 0) yy = row("Discount", `-${formatMoney(doc.discountCents)}`);
-  if (doc.vatEnabled) yy = row(`VAT (${doc.vatPercent}%)`, formatMoney(doc.vatCents));
-  yy = row(`Total Due (${ctx.currency})`, formatMoney(doc.totalCents), {
+  const rows: TotalRow[] = [{ label: "Subtotal", value: formatMoney(doc.subtotalCents) }];
+  if (doc.discountCents > 0) rows.push({ label: "Discount", value: `-${formatMoney(doc.discountCents)}` });
+  if (doc.vatEnabled) rows.push({ label: `VAT (${doc.vatPercent}%)`, value: formatMoney(doc.vatCents) });
+  rows.push({
+    label: `Total Due (${ctx.currency})`,
+    value: formatMoney(doc.totalCents),
     bold: true,
     size: 11,
     color: ctx.palette.primary,
     bar: true,
   });
-  return yy + 1;
+  return rows;
 }
 
-function paymentDetails(ctx: Ctx, x: number, y: number, width: number): number {
-  const branding = ctx.branding;
-  if (!branding.mpesaPaybill && !branding.mpesaTill && !branding.bankName) return y;
-  let yy = kicker(ctx, "Payment details", x, y, ctx.palette.primary);
-  const row = (label: string, value: string) => {
-    yy += 4.6;
-    ctx.pdf.setFontSize(8.4);
-    ctx.pdf.setFont("helvetica", "normal");
-    ctx.pdf.setTextColor(...rgb("#22262b"));
-    txt(ctx.pdf, label, x, yy);
-    txt(ctx.pdf, value, x + width, yy, { align: "right" });
-  };
-  if (branding.mpesaPaybill) row("M-Pesa Paybill", branding.mpesaPaybill);
-  if (branding.mpesaTill) row("M-Pesa Till", branding.mpesaTill);
-  if (branding.bankName) row(branding.bankName, `${branding.bankAccount}${branding.bankBranch ? ` · ${branding.bankBranch}` : ""}`);
-  return yy + 2;
+const TOTAL_ROW_H = 6.4;
+
+function totalsHeight(rows: TotalRow[]): number {
+  return rows.length * TOTAL_ROW_H + 1;
 }
 
-function signOff(
-  ctx: Ctx,
-  x: number,
-  y: number,
-  width: number,
-  formalDouble: boolean,
-  hideStamp: boolean
-): number {
+function drawTotals(ctx: Ctx, x: number, y: number, colW: number, rows: TotalRow[]): number {
   const pdf = ctx.pdf;
-  const doc = ctx.doc;
-  const branding = ctx.branding;
-  if (formalDouble) {
-    const half = (width - 6) / 2;
-    let yy = kicker(ctx, "Prepared by / Authorised signatory", x, y, ctx.palette.primary);
-    if (ctx.images.signature) {
-      pdf.addImage(ctx.images.signature, "PNG", x, yy + 1, 45, 18);
-      yy += 20;
-    } else {
-      yy += 16;
-    }
-    pdf.setFontSize(8.8);
-    pdf.setFont("helvetica", "bold");
-    pdf.setTextColor(...rgb("#22262b"));
-    txt(pdf,doc.signatoryName || "Authorised signatory", x, yy + 4);
-    if (doc.signatoryTitle) txt(pdf,doc.signatoryTitle, x, yy + 7.5);
-    const rightX = x + half + 6;
-    yy = kicker(ctx, "Client acceptance & official stamp", rightX, y, ctx.palette.primary);
-    if (ctx.images.stamp) {
-      pdf.addImage(ctx.images.stamp, "PNG", rightX, yy + 1, 45, 18);
-      yy += 20;
-    } else {
-      yy += 16;
-    }
-    pdf.setFontSize(8.8);
-    pdf.setFont("helvetica", "bold");
-    pdf.setTextColor(...rgb("#22262b"));
-    txt(pdf,doc.clientRepresentative || "Client Representative", rightX, yy + 4);
-    txt(pdf,"Name, Signature & Date", rightX, yy + 7.5);
-    return y + 40;
-  }
-
-  const leftW = (width - 6) / 2;
-  let yy = kicker(ctx, "Authorised signatory", x, y, ctx.palette.primary);
-  if (ctx.images.signature) {
-    pdf.addImage(ctx.images.signature, "PNG", x, yy + 1, 45, 18);
-    yy += 20;
-  } else {
-    yy += 16;
-  }
-  pdf.setFontSize(8.8);
-  pdf.setFont("helvetica", "bold");
-  pdf.setTextColor(...rgb("#22262b"));
-  txt(pdf,doc.signatoryName || "Authorised signatory", x, yy + 4);
-  if (doc.signatoryTitle) txt(pdf,doc.signatoryTitle, x, yy + 7.5);
-  yy = Math.max(yy, y + 34);
-  if (!hideStamp) {
-    const rightX = x + leftW + 6;
-    let sy = kicker(ctx, branding.companyName.toUpperCase(), rightX, y, ctx.palette.primary);
-    if (ctx.images.stamp) {
-      pdf.addImage(ctx.images.stamp, "PNG", rightX, sy + 1, 45, 18);
-      sy += 20;
-    }
-    rule(ctx, rightX, y + 40, leftW, "#d8d2c6");
-  }
-  return y + 44;
-}
-
-function footer(ctx: Ctx, y = PAGE_H - 14): void {
-  const pdf = ctx.pdf;
-  rule(ctx, MARGIN, y - 8, PAGE_W - MARGIN * 2, "#d8d2c6");
-  pdf.setFontSize(7.6);
-  pdf.setFont("helvetica", "bold");
-  pdf.setTextColor(...rgb("#22262b"));
-  txt(pdf,ctx.branding.companyName, MARGIN, y);
-  const details = [ctx.branding.address, ctx.branding.phone, ctx.branding.email, ctx.branding.website]
-    .filter(Boolean)
-    .join("  ·  ");
-  pdf.setFont("helvetica", "normal");
-  pdf.setTextColor(...rgb("#5b626b"));
-  txt(pdf,details, MARGIN, y + 3.6);
-  pdf.setFontSize(6.8);
-  pdf.setTextColor(...rgb("#8a9099"));
-  txt(pdf,DOCUMENT_TYPE_LABEL[ctx.doc.type], PAGE_W - MARGIN, y, { align: "right" });
-}
-
-function metaBand(
-  ctx: Ctx,
-  x: number,
-  y: number,
-  width: number,
-  leftKicker: string,
-  rows: Array<[string, string]>
-): number {
-  let yy = kicker(ctx, leftKicker, x, y, ctx.palette.primary);
-  const doc = ctx.doc;
-  const clientName = doc.recipientName || doc.client?.companyName || "Client";
-  pdfSet(ctx, 9.2, "bold", "#22262b");
-  txt(ctx.pdf, clientName, x, yy + 4);
-  yy += 6;
-  const address = doc.recipientAddress || doc.client?.address || "";
-  if (address) {
-    pdfSet(ctx, 8.4, "normal", "#22262b");
-    txt(ctx.pdf, address, x, yy + 3.4);
-    yy += 6;
-  }
-  if (doc.client?.kraPin) {
-    pdfSet(ctx, 8.4, "normal", "#22262b");
-    txt(ctx.pdf, `PIN: ${doc.client.kraPin}`, x, yy + 3.4);
-    yy += 6;
-  }
-  const gridW = 90;
-  let gy = y + 1;
-  rows.forEach(([label, value]) => {
-    pdfSet(ctx, 7, "normal", "#5b626b");
-    txt(ctx.pdf, label.toUpperCase(), x + width - gridW, gy);
-    pdfSet(ctx, 8.6, "bold", "#22262b");
-    txt(ctx.pdf, value, x + width, gy, { align: "right" });
-    gy += 6.6;
-  });
-  rule(ctx, x, y + 30, width, "#d8d2c6");
-  return y + 33;
-}
-
-function pdfSet(ctx: Ctx, size: number, style: "normal" | "bold", color: string): void {
-  ctx.pdf.setFontSize(size);
-  ctx.pdf.setFont("helvetica", style);
-  ctx.pdf.setTextColor(...rgb(color));
-}
-
-function lineItemsSection(
-  ctx: Ctx,
-  x: number,
-  y: number,
-  width: number,
-  numbered: boolean,
-  title?: string
-): number {
   let yy = y;
-  if (title) yy = kicker(ctx, title, x, yy, ctx.palette.primary);
-  return lineItemsTable(ctx, x, yy + 3, width, numbered);
+  for (const r of rows) {
+    if (r.bar) {
+      pdf.setDrawColor(...rgb(r.color ?? ctx.palette.primary));
+      pdf.setLineWidth(0.5);
+      pdf.line(x, yy, x + colW, yy);
+      yy += 1;
+    }
+    pdf.setFont("helvetica", r.bold ? "bold" : "normal");
+    pdf.setFontSize(r.size ?? 9);
+    pdf.setTextColor(...rgb(r.color ?? "#22262b"));
+    txt(pdf, r.label, x, yy + 4.8);
+    txt(pdf, r.value, x + colW, yy + 4.8, { align: "right" });
+    yy += TOTAL_ROW_H;
+  }
+  return yy;
 }
 
-function pdfTable(ctx: Ctx, x: number, y: number, width: number, headers: string[], rows: string[][]): number {
+// ---------- payment details ----------
+
+interface PaymentLine {
+  label: string;
+  value: string;
+}
+
+function paymentLines(branding: Branding): PaymentLine[] {
+  const lines: PaymentLine[] = [];
+  if (branding.mpesaPaybill) lines.push({ label: "M-Pesa Paybill", value: branding.mpesaPaybill });
+  if (branding.mpesaTill) lines.push({ label: "M-Pesa Till", value: branding.mpesaTill });
+  if (branding.bankName) {
+    lines.push({
+      label: branding.bankName,
+      value: `${branding.bankAccount}${branding.bankBranch ? ` · ${branding.bankBranch}` : ""}`,
+    });
+  }
+  return lines;
+}
+
+/** Payment details block, top-based. Returns the y below the block. */
+function paymentDetailsAt(ctx: Ctx, x: number, y: number, width: number): number {
+  const lines = paymentLines(ctx.branding);
+  if (!lines.length) return y;
   const pdf = ctx.pdf;
   pdf.setFontSize(7.2);
   pdf.setFont("helvetica", "bold");
-  pdf.setTextColor(...rgb("#ffffff"));
-  pdf.setFillColor(...rgb(ctx.palette.primary));
-  pdf.rect(x, y, width, 7, "F");
-  headers.forEach((h, i) => {
-    txt(pdf,h, i === 0 ? x + 2 : x + width - 2, y + 4.8, i === 0 ? undefined : { align: "right" });
-  });
-  let yy = y + 7;
-  rows.forEach((row, r) => {
-    if (r % 2 === 1) {
-      pdf.setFillColor(...rgb("#f4f1ea"));
-      pdf.rect(x, yy, width, 6.4, "F");
+  pdf.setTextColor(...rgb(ctx.palette.primary));
+  txt(pdf, "PAYMENT DETAILS", x, y + 2.6);
+  let cy = y + 4.4;
+  for (const line of lines) {
+    setFont(pdf, 8.2, false, "#22262b");
+    txt(pdf, fitText(pdf, line.label, width * 0.42), x, cy + 2.9);
+    txt(pdf, fitText(pdf, line.value, width * 0.58), x + width, cy + 2.9, { align: "right" });
+    cy += 4.6;
+  }
+  return cy + 1;
+}
+
+function paymentFlowHeight(ctx: Ctx): number {
+  const lines = paymentLines(ctx.branding);
+  if (!lines.length) return 0;
+  return 4.4 + lines.length * 4.6 + 1;
+}
+
+/** Amount in words + payment details on the left, totals on the right. */
+function summaryArea(ctx: Ctx, opts: { hidePayment: boolean }): void {
+  const pdf = ctx.pdf;
+  const x = ctx.frame.x;
+  const w = ctx.frame.w;
+  const colW = Math.min(84, Math.max(54, w * 0.46));
+  const leftW = w - colW - 8;
+  const totalRows = totalsRows(ctx);
+  const payH = opts.hidePayment ? 0 : paymentFlowHeight(ctx);
+
+  // --- measure the left column (top-based cursor: kicker 4.4, words 4.2/line) ---
+  setFont(pdf, 8.8, false);
+  const wordsLines = pdf.splitTextToSize(ctx.doc.amountInWords, leftW) as string[];
+  const wordsH = 4.4 + wordsLines.length * 4.2;
+  const leftH = wordsH + (payH ? 2 + payH : 0);
+  const blockH = Math.max(leftH, totalsHeight(totalRows)) + 3;
+
+  ensure(ctx, blockH);
+  const top = ctx.y;
+
+  // left: amount in words
+  pdf.setFontSize(7.2);
+  pdf.setFont("helvetica", "bold");
+  pdf.setTextColor(...rgb(ctx.palette.primary));
+  txt(pdf, "AMOUNT IN WORDS", x, top + 2.6);
+  let ly = top + 4.4;
+  setFont(pdf, 8.8, false, "#2a2f35");
+  for (const line of wordsLines) {
+    txt(pdf, line, x, ly + 3.0);
+    ly += 4.2;
+  }
+  if (!opts.hidePayment) {
+    paymentDetailsAt(ctx, x, ly + 2, leftW);
+  }
+
+  // right: totals
+  drawTotals(ctx, x + w - colW, top, colW, totalRows);
+
+  ctx.y = top + blockH;
+}
+
+// ---------- sign-off ----------
+
+function signOff(ctx: Ctx, formalDouble: boolean, hideStamp: boolean): void {
+  const pdf = ctx.pdf;
+  const doc = ctx.doc;
+  const branding = ctx.branding;
+  const x = ctx.frame.x;
+  const width = ctx.frame.w;
+  const blockH = formalDouble ? 50 : 48;
+  ensure(ctx, blockH);
+  const top = ctx.y;
+
+  const column = (cx: number, colW: number, label: string, image: string | null, name: string, sub: string) => {
+    pdf.setFontSize(7.2);
+    pdf.setFont("helvetica", "bold");
+    pdf.setTextColor(...rgb(ctx.palette.primary));
+    txt(pdf, label.toUpperCase(), cx, top + 2.6);
+    let cy = top + 4.4;
+    if (image) {
+      pdf.addImage(image, "PNG", cx, cy + 1, 45, 18);
+      cy += 20;
+    } else {
+      cy += 16;
     }
+    setFont(pdf, 8.8, true, "#22262b");
+    txt(pdf, fitText(pdf, name, colW), cx, cy + 3.4);
+    if (sub) txt(pdf, fitText(pdf, sub, colW), cx, cy + 7.2);
+    return cy;
+  };
+
+  if (formalDouble) {
+    const half = (width - 6) / 2;
+    column(x, half, "Prepared by / Authorised signatory", ctx.images.signature, doc.signatoryName || "Authorised signatory", doc.signatoryTitle);
+    column(
+      x + half + 6,
+      half,
+      "Client acceptance & official stamp",
+      ctx.images.stamp,
+      doc.clientRepresentative || "Client Representative",
+      "Name, Signature & Date"
+    );
+    ctx.y = top + blockH;
+    return;
+  }
+
+  const leftW = (width - 6) / 2;
+  column(x, leftW, "Authorised signatory", ctx.images.signature, doc.signatoryName || "Authorised signatory", doc.signatoryTitle);
+
+  if (!hideStamp) {
+    const rightX = x + leftW + 6;
+    pdf.setFontSize(7.2);
+    pdf.setFont("helvetica", "bold");
+    pdf.setTextColor(...rgb(ctx.palette.primary));
+    txt(pdf, fitText(pdf, branding.companyName.toUpperCase(), leftW), rightX, top + 2.6);
+    if (ctx.images.stamp) pdf.addImage(ctx.images.stamp, "PNG", rightX, top + 5.4, 45, 18);
+    rule(ctx, rightX, top + 42, leftW, "#d8d2c6");
+  }
+  ctx.y = top + blockH;
+}
+
+// ---------- crew table (job card) ----------
+
+function crewTable(ctx: Ctx, technicians: Technician[]): void {
+  const pdf = ctx.pdf;
+  const x = ctx.frame.x;
+  const w = ctx.frame.w;
+  const wTech = w * 0.42;
+  const wTrade = w * 0.31;
+  const wPhone = w - wTech - wTrade;
+  const xs = [x, x + wTech, x + wTech + wTrade];
+
+  const header = () => {
+    ensure(ctx, 7 + 6.4);
+    pdf.setFillColor(...rgb(ctx.palette.primary));
+    pdf.rect(x, ctx.y, w, 7, "F");
+    setFont(pdf, 7.2, true, "#ffffff");
+    txt(pdf, "TECHNICIAN", xs[0] + 2, ctx.y + 4.8);
+    txt(pdf, "TRADE", xs[1] + 2, ctx.y + 4.8);
+    txt(pdf, "PHONE", xs[2] + wPhone - 2, ctx.y + 4.8, { align: "right" });
+    ctx.y += 7;
+  };
+  header();
+
+  technicians.forEach((t, i) => {
     pdf.setFontSize(8.4);
     pdf.setFont("helvetica", "normal");
-    pdf.setTextColor(...rgb("#22262b"));
-    row.forEach((cell, i) => {
-      txt(pdf,cell, i === 0 ? x + 2 : x + width - 2, yy + 4.4, i === 0 ? undefined : { align: "right" });
-    });
+    const nameLines = pdf.splitTextToSize(t.name || "—", wTech - 4) as string[];
+    const rowH = Math.max(6.4, nameLines.length * 3.8 + 2.6);
+    if (ctx.y + rowH > CONTENT_BOTTOM) {
+      newPage(ctx);
+      header();
+    }
+    if (i % 2 === 1) {
+      pdf.setFillColor(...rgb("#f4f1ea"));
+      pdf.rect(x, ctx.y, w, rowH, "F");
+    }
+    setFont(pdf, 8.4, false, "#22262b");
+    const mid = ctx.y + rowH / 2 + 1;
+    nameLines.forEach((line, li) =>
+      txt(pdf, line, xs[0] + 2, mid - ((nameLines.length - 1) * 3.8) / 2 + li * 3.8)
+    );
+    txt(pdf, fitText(pdf, t.trade || "—", wTrade - 4), xs[1] + 2, mid);
+    txt(pdf, fitText(pdf, t.phone || "—", wPhone - 4), xs[2] + wPhone - 2, mid, { align: "right" });
     pdf.setDrawColor(...rgb("#d8d2c6"));
     pdf.setLineWidth(0.2);
-    pdf.line(x, yy + 6.4, x + width, yy + 6.4);
-    yy += 6.4;
+    pdf.line(x, ctx.y + rowH, x + w, ctx.y + rowH);
+    ctx.y += rowH;
   });
-  return yy + 2;
+  ctx.y += 3;
 }
 
-function drawLetterBody(ctx: Ctx, y: number): number {
-  const doc = ctx.doc;
-  const width = PAGE_W - MARGIN * 2;
-  let yy = y;
-  const clientName = doc.recipientName || doc.client?.companyName || "Client";
-  const clientAddress = doc.recipientAddress || doc.client?.address || "";
-  yy = kicker(ctx, "To", MARGIN, yy + 2, ctx.palette.primary);
-  yy = textBlock(ctx, clientName, MARGIN, yy, width, { size: 10, bold: true, color: "#22262b" });
-  if (clientAddress) yy = textBlock(ctx, clientAddress, MARGIN, yy, width, { size: 9, color: "#3a3f45" });
-  yy += 2;
-  const subject = doc.subject || doc.title;
-  if (subject) yy = textBlock(ctx, subject, MARGIN, yy, width, { size: 12, bold: true, color: ctx.palette.primary });
-  if (doc.body) yy = textBlock(ctx, doc.body, MARGIN, yy, width, { size: 9.4, leading: 4.8, color: "#2a2f35" });
-  yy = textBlock(ctx, "Yours faithfully,", MARGIN, yy + 2, width, { size: 9.4 });
-  return signOff(ctx, MARGIN, yy + 2, width, false, false);
-}
+// ---------- callout box (certificate works summary) ----------
 
-function drawInvoiceBody(
-  ctx: Ctx,
-  y: number,
-  numbered: boolean,
-  formalDouble: boolean,
-  hidePayment: boolean,
-  hideStamp: boolean
-): number {
-  const doc = ctx.doc;
-  const width = PAGE_W - MARGIN * 2;
-  let yy = metaBand(
-    ctx,
-    MARGIN,
-    y,
-    width,
-    doc.type === "invoice" ? "Bill To" : "Prepared For",
-    [
-      [doc.type === "invoice" ? "Invoice No." : "Quote No.", doc.number],
-      ["Issue Date", formatDate(doc.issueDate)],
-      [doc.type === "invoice" ? "Due Date" : "Valid Until", formatDate(doc.type === "invoice" ? doc.dueDate : doc.validityDate)],
-      ["Reference", doc.reference || ctx.job?.code || "—"],
-    ]
-  );
-  if (doc.title) yy = textBlock(ctx, doc.title, MARGIN, yy + 2, width, { size: 11, bold: true, color: "#22262b" });
-  yy = lineItemsSection(ctx, MARGIN, yy + 2, width, numbered);
-  const summaryW = width - 8 - 84;
-  let leftY = kicker(ctx, "Amount in words", MARGIN, yy, ctx.palette.primary);
-  leftY = textBlock(ctx, doc.amountInWords, MARGIN, leftY + 1, summaryW, { size: 8.8, color: "#2a2f35", leading: 4.2 });
-  if (!hidePayment) leftY = paymentDetails(ctx, MARGIN, leftY + 2, summaryW);
-  totalsBlock(ctx, MARGIN + summaryW + 8, yy, 84);
-  if (doc.notes) yy = textBlock(ctx, doc.notes, MARGIN, Math.max(leftY, yy + 20) + 4, width, { size: 8.4, color: "#3a3f45" });
-  if (doc.terms) yy = textBlock(ctx, doc.terms, MARGIN, yy + 2, width, { size: 8.4, color: "#3a3f45" });
-  return signOff(ctx, MARGIN, yy + 6, width, formalDouble, hideStamp);
-}
+function calloutBox(ctx: Ctx, title: string, text: string): void {
+  const pdf = ctx.pdf;
+  const x = ctx.frame.x;
+  const w = ctx.frame.w;
+  setFont(pdf, 9, false);
+  const lines = pdf.splitTextToSize(text, w - 8) as string[];
+  const lineH = 4.4;
+  const boxH = 7.8 + lines.length * lineH;
+  const pageCapacity = CONTENT_BOTTOM - ctx.frame.contTop;
 
-function drawJobCardBody(ctx: Ctx, y: number, numbered: boolean): number {
-  const doc = ctx.doc;
-  const width = PAGE_W - MARGIN * 2;
-  let yy = metaBand(
-    ctx,
-    MARGIN,
-    y,
-    width,
-    "Client & Site",
-    [
-      ["Work Order", doc.number],
-      ["Job Ref", doc.reference || ctx.job?.code || "—"],
-      ["Issue Date", formatDate(doc.issueDate)],
-      ["Lead Tech", doc.technicianLead || ctx.technicians[0]?.name || "—"],
-    ]
-  );
-  if (doc.title) yy = textBlock(ctx, doc.title, MARGIN, yy + 2, width, { size: 11, bold: true, color: "#22262b" });
-  if (ctx.technicians.length > 0) {
-    yy = kicker(ctx, "Assigned Crew", MARGIN, yy + 4, ctx.palette.primary) + 2;
-    yy = pdfTable(
-      ctx,
-      MARGIN,
-      yy,
-      width,
-      ["TECHNICIAN", "TRADE", "PHONE"],
-      ctx.technicians.map((t) => [t.name, t.trade, t.phone])
-    );
+  if (boxH > pageCapacity) {
+    // pathological: huge summary — fall back to flowing copy across pages
+    kickerFlow(ctx, title);
+    paragraph(ctx, text, { size: 9, leading: lineH, color: "#2a2f35" });
+    ctx.y += 4;
+    return;
   }
-  yy = lineItemsSection(ctx, MARGIN, yy + 2, width, numbered, "Scope of Works & Materials");
-  if (doc.notes) yy = textBlock(ctx, doc.notes, MARGIN, yy + 2, width, { size: 8.4, color: "#3a3f45" });
-  const signY = yy + 8;
-  const half = (width - 6) / 2;
-  const pairs: Array<[string, string]> = [
-    ["Technician Sign-Off", doc.technicianLead || "Lead Technician"],
-    ["Supervisor / Client Verification", doc.clientRepresentative || "Site Supervisor"],
-  ];
-  pairs.forEach(([label, name], i) => {
-    const x = MARGIN + i * (half + 6);
-    kicker(ctx, label, x, signY, ctx.palette.primary);
-    rule(ctx, x, signY + 24, half, "#22262b");
-    textBlock(ctx, name, x, signY + 27, half, { size: 8.6, bold: true, color: "#22262b" });
-    textBlock(ctx, "Signature & Date", x, signY + 31, half, { size: 8, color: "#5b626b" });
-  });
-  return signY + 44;
+
+  ensure(ctx, boxH + 6);
+  const top = ctx.y;
+  rule(ctx, x, top, w, ctx.palette.primary, 0.4);
+  pdf.setFillColor(...rgb("#f4f1ea"));
+  pdf.rect(x, top + 1.5, w, boxH, "F");
+  pdf.setFontSize(7.2);
+  pdf.setFont("helvetica", "bold");
+  pdf.setTextColor(...rgb(ctx.palette.primary));
+  txt(pdf, title.toUpperCase(), x + 4, top + 1.5 + 3.4);
+  setFont(pdf, 9, false, "#2a2f35");
+  lines.forEach((line, i) => txt(pdf, line, x + 4, top + 1.5 + 7.8 + i * lineH));
+  rule(ctx, x, top + 1.5 + boxH, w, "#d8d2c6");
+  ctx.y = top + boxH + 7.5;
 }
 
-function drawCertificateBody(ctx: Ctx, y: number): number {
-  const doc = ctx.doc;
-  const width = PAGE_W - MARGIN * 2;
-  let yy = y;
-  const clientName = doc.recipientName || doc.client?.companyName || "Client";
-  const certText = `This certifies that ${ctx.branding.companyName} has duly executed and completed the contracted works described below for ${clientName} in accordance with agreed specifications.`;
-  yy = textBlock(ctx, certText, MARGIN, yy, width, { size: 9.4, leading: 4.8, color: "#2a2f35" });
-  yy += 4;
-  yy = metaBand(
-    ctx,
-    MARGIN,
-    yy,
-    width,
-    "Client & Site Location",
-    [
-      ["Certificate No.", doc.number],
-      ["Job Ref", doc.reference || ctx.job?.code || "—"],
-      ["Completion Date", formatDate(doc.issueDate)],
-      ["Lead Technician", doc.technicianLead || "—"],
-    ]
-  );
-  const worksBoxY = yy + 4;
-  rule(ctx, MARGIN, worksBoxY, width, ctx.palette.primary, 0.4);
-  ctx.pdf.setFillColor(...rgb("#f4f1ea"));
-  ctx.pdf.rect(MARGIN, worksBoxY + 2, width, 22, "F");
-  let by = kicker(ctx, "Summary of Works Completed", MARGIN + 4, worksBoxY + 7, ctx.palette.primary);
-  by = textBlock(ctx, doc.workCompleted || doc.notes || doc.title, MARGIN + 4, by + 1, width - 8, {
-    size: 9,
-    color: "#2a2f35",
-    leading: 4.4,
-  });
-  rule(ctx, MARGIN, worksBoxY + 26, width, "#d8d2c6");
-  return signOff(ctx, MARGIN, worksBoxY + 34, width, true, false);
-}
+// ---------- headings ----------
 
 function headingFor(doc: DocumentRecord): string {
   switch (doc.type) {
@@ -539,6 +725,8 @@ function kickerFor(doc: DocumentRecord): string {
   }
 }
 
+// ---------- page-1 letterheads (unchanged artwork) ----------
+
 function drawHeaderA(ctx: Ctx, blankLetter: boolean): void {
   const pdf = ctx.pdf;
   const palette = ctx.palette;
@@ -548,34 +736,35 @@ function drawHeaderA(ctx: Ctx, blankLetter: boolean): void {
   pdf.setFontSize(14);
   pdf.setFont("helvetica", "bold");
   pdf.setTextColor(...rgb("#ffffff"));
-  txt(pdf,ctx.branding.companyName, MARGIN + 20, 14);
+  txt(pdf, ctx.branding.companyName, MARGIN + 20, 14);
   if (ctx.branding.tagline) {
     pdf.setFontSize(7.8);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#e8e4dc"));
-    txt(pdf,ctx.branding.tagline, MARGIN + 20, 19);
+    txt(pdf, ctx.branding.tagline, MARGIN + 20, 19);
   }
   if (!blankLetter) {
     pdf.setFontSize(8);
     pdf.setFont("helvetica", "bold");
     pdf.setTextColor(...rgb("#ffffff"));
-    txt(pdf,kickerFor(ctx.doc), MARGIN, 26);
+    txt(pdf, kickerFor(ctx.doc), MARGIN, 24.6);
     pdf.setFontSize(18);
-    txt(pdf,headingFor(ctx.doc), MARGIN, 31.5);
+    txt(pdf, headingFor(ctx.doc), MARGIN, 32.4);
     pdf.setFontSize(8.5);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#e8e4dc"));
-    txt(pdf,ctx.doc.number, PAGE_W - MARGIN, 14, { align: "right" });
+    txt(pdf, ctx.doc.number, PAGE_W - MARGIN, 14, { align: "right" });
     pdf.setFontSize(7.5);
-    txt(pdf,formatDate(ctx.doc.issueDate), PAGE_W - MARGIN, 19, { align: "right" });
+    txt(pdf, formatDate(ctx.doc.issueDate), PAGE_W - MARGIN, 19, { align: "right" });
   } else {
     pdf.setFontSize(8);
     pdf.setFont("helvetica", "bold");
     pdf.setTextColor(...rgb("#ffffff"));
-    txt(pdf,"OFFICIAL STATIONERY", MARGIN, 26);
+    txt(pdf, "OFFICIAL STATIONERY", MARGIN, 26);
     pdf.setFontSize(8);
     pdf.setFont("helvetica", "normal");
-    txt(pdf,
+    txt(
+      pdf,
       [ctx.branding.address, ctx.branding.phone, ctx.branding.email, ctx.branding.website, ctx.branding.kraPin ? `KRA PIN ${ctx.branding.kraPin}` : ""]
         .filter(Boolean)
         .join("  ·  "),
@@ -599,12 +788,12 @@ function drawHeaderB(ctx: Ctx, blankLetter: boolean): void {
   pdf.setFontSize(11);
   pdf.setFont("helvetica", "bold");
   pdf.setTextColor(...rgb("#22262b"));
-  txt(pdf,ctx.branding.companyName, x, 16);
+  txt(pdf, ctx.branding.companyName, x, 16);
   if (ctx.branding.tagline) {
     pdf.setFontSize(7.5);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#5b626b"));
-    txt(pdf,ctx.branding.tagline, x, 20);
+    txt(pdf, ctx.branding.tagline, x, 20);
   }
   if (ctx.images.logo) pdf.addImage(ctx.images.logo, "PNG", x, 24, 14, 14);
   pdf.setDrawColor(...rgb(palette.accent));
@@ -614,24 +803,24 @@ function drawHeaderB(ctx: Ctx, blankLetter: boolean): void {
     pdf.setFontSize(7.5);
     pdf.setFont("helvetica", "bold");
     pdf.setTextColor(...rgb(palette.primary));
-    txt(pdf,`DOC // ${ctx.doc.number}`, x, 52);
+    txt(pdf, `DOC // ${ctx.doc.number}`, x, 52);
     pdf.setFontSize(15);
     pdf.setFont("helvetica", "bold");
     pdf.setTextColor(...rgb("#22262b"));
-    txt(pdf,headingFor(ctx.doc), x, 59);
+    txt(pdf, headingFor(ctx.doc), x, 59);
     pdf.setFontSize(8);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#5b626b"));
-    txt(pdf,formatDate(ctx.doc.issueDate), x, 64);
+    txt(pdf, formatDate(ctx.doc.issueDate), x, 64);
   } else {
     pdf.setFontSize(8.5);
     pdf.setFont("helvetica", "bold");
     pdf.setTextColor(...rgb(palette.primary));
-    txt(pdf,"OFFICIAL STATIONERY", x, 52);
+    txt(pdf, "OFFICIAL STATIONERY", x, 52);
     pdf.setFontSize(8);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#22262b"));
-    txt(pdf,[ctx.branding.address, ctx.branding.phone, ctx.branding.email].filter(Boolean).join("  ·  "), x, 57);
+    txt(pdf, [ctx.branding.address, ctx.branding.phone, ctx.branding.email].filter(Boolean).join("  ·  "), x, 57);
   }
 }
 
@@ -643,29 +832,34 @@ function drawHeaderC(ctx: Ctx, blankLetter: boolean): void {
     pdf.setFontSize(17);
     pdf.setFont("helvetica", "bold");
     pdf.setTextColor(...rgb("#22262b"));
-    txt(pdf,headingFor(ctx.doc), x, 20);
+    txt(pdf, headingFor(ctx.doc), x, 20);
     pdf.setFontSize(8);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#5b626b"));
-    txt(pdf,`${ctx.doc.number} · ${formatDate(ctx.doc.issueDate)}`, x, 25);
+    txt(pdf, `${ctx.doc.number} · ${formatDate(ctx.doc.issueDate)}`, x, 25);
   }
   const rx = PAGE_W - MARGIN - 60;
   pdf.setFontSize(9.5);
   pdf.setFont("helvetica", "bold");
   pdf.setTextColor(...rgb("#22262b"));
-  txt(pdf,ctx.branding.companyName, rx, 14);
+  txt(pdf, ctx.branding.companyName, rx, 14);
   if (ctx.branding.tagline) {
     pdf.setFontSize(7.5);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#5b626b"));
-    txt(pdf,ctx.branding.tagline, rx, 18);
+    txt(pdf, ctx.branding.tagline, rx, 18);
   }
   if (ctx.images.logo) pdf.addImage(ctx.images.logo, "PNG", rx, 21, 24, 12);
   const contactLines = [ctx.branding.address, ctx.branding.phone, ctx.branding.email, ctx.branding.website].filter(Boolean);
   pdf.setFontSize(7.5);
   pdf.setFont("helvetica", "normal");
   pdf.setTextColor(...rgb("#5b626b"));
-  contactLines.forEach((line, i) => txt(pdf,line, rx, 38 + i * 4));
+  contactLines.forEach((line, i) => {
+    pdf.setFontSize(7.5);
+    pdf.setFont("helvetica", "normal");
+    pdf.setTextColor(...rgb("#5b626b"));
+    txt(pdf, fitText(pdf, line, 60), rx, 38 + i * 4);
+  });
   pdf.setDrawColor(...rgb(ctx.palette.accent));
   pdf.setLineWidth(1.4);
   pdf.line(x, 46, x + 30, 46);
@@ -689,19 +883,23 @@ function drawHeaderD(ctx: Ctx, blankLetter: boolean): void {
   pdf.setFontSize(11);
   pdf.setFont("helvetica", "bold");
   pdf.setTextColor(...rgb("#22262b"));
-  txt(pdf,ctx.branding.companyName, sx, 20);
+  txt(pdf, ctx.branding.companyName, sx, 20);
   if (ctx.branding.tagline) {
     pdf.setFontSize(7.5);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#5b626b"));
-    txt(pdf,ctx.branding.tagline, sx, 24);
+    txt(pdf, ctx.branding.tagline, sx, 24);
   }
   if (ctx.images.logo) pdf.addImage(ctx.images.logo, "PNG", sx, 28, 24, 12);
   let sy = 50;
   if (!blankLetter && (ctx.doc.type === "invoice" || ctx.doc.type === "quotation")) {
-    sy = paymentDetails(ctx, sx, sy, sideW - 8);
+    sy = paymentDetailsAt(ctx, sx, sy, sideW - 8) + 3;
   }
-  sy = kicker(ctx, "Contact", sx, sy, palette.primary) + 1;
+  pdf.setFontSize(7.2);
+  pdf.setFont("helvetica", "bold");
+  pdf.setTextColor(...rgb(palette.primary));
+  txt(pdf, "CONTACT", sx, sy + 2.6);
+  sy += 4.4;
   const lines = [
     ctx.branding.address,
     ctx.branding.phone,
@@ -709,39 +907,37 @@ function drawHeaderD(ctx: Ctx, blankLetter: boolean): void {
     ctx.branding.website,
     ctx.branding.kraPin ? `KRA PIN ${ctx.branding.kraPin}` : "",
   ].filter(Boolean);
-  pdf.setFontSize(7.8);
-  pdf.setFont("helvetica", "normal");
-  pdf.setTextColor(...rgb("#3a3f45"));
-  lines.forEach((line, i) => txt(pdf,line, sx, sy + 1 + i * 4));
-  sy += lines.length * 4 + 6;
+  lines.forEach((line, i) => {
+    setFont(pdf, 7.8, false, "#3a3f45");
+    txt(pdf, fitText(pdf, line, sideW - 20), sx, sy + 3 + i * 4);
+  });
+  sy += lines.length * 4 + 4;
   if (!blankLetter) {
     if (ctx.images.stamp) pdf.addImage(ctx.images.stamp, "PNG", sx, sy, 40, 16);
     else {
-      pdf.setFontSize(9);
-      pdf.setFont("helvetica", "bold");
-      pdf.setTextColor(...rgb(palette.primary));
-      txt(pdf,ctx.branding.companyName, sx, sy + 8);
+      setFont(pdf, 9, true, palette.primary);
+      txt(pdf, ctx.branding.companyName, sx, sy + 8);
     }
   }
-  // main column
-  const mx = sideW + 10;
-  const maw = PAGE_W - MARGIN - mx;
+  // main column head
+  const mx = ctx.frame.x;
+  const maw = ctx.frame.w;
   if (!blankLetter) {
     pdf.setFontSize(7.5);
     pdf.setFont("helvetica", "bold");
     pdf.setTextColor(...rgb(palette.primary));
-    txt(pdf,kickerFor(ctx.doc), mx, 16);
+    txt(pdf, kickerFor(ctx.doc), mx, 9.5);
     pdf.setFontSize(15);
     pdf.setFont("helvetica", "bold");
     pdf.setTextColor(...rgb("#22262b"));
-    txt(pdf,headingFor(ctx.doc), mx, 23);
+    txt(pdf, headingFor(ctx.doc), mx, 16.5);
     pdf.setFontSize(8.5);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#5b626b"));
-    txt(pdf,ctx.doc.number, mx + maw, 23, { align: "right" });
+    txt(pdf, ctx.doc.number, mx + maw, 16.5, { align: "right" });
     pdf.setDrawColor(...rgb("#d8d2c6"));
     pdf.setLineWidth(0.3);
-    pdf.line(mx, 27, mx + maw, 27);
+    pdf.line(mx, 20.5, mx + maw, 20.5);
     pdf.setFontSize(9);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#22262b"));
@@ -754,12 +950,12 @@ function drawHeaderE(ctx: Ctx, blankLetter: boolean): void {
   pdf.setFontSize(16);
   pdf.setFont("helvetica", "bold");
   pdf.setTextColor(...rgb("#22262b"));
-  txt(pdf,ctx.branding.companyName, PAGE_W / 2, 20, { align: "center" });
+  txt(pdf, ctx.branding.companyName, PAGE_W / 2, 20, { align: "center" });
   if (ctx.branding.tagline) {
     pdf.setFontSize(8);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#5b626b"));
-    txt(pdf,ctx.branding.tagline, PAGE_W / 2, 24, { align: "center" });
+    txt(pdf, ctx.branding.tagline, PAGE_W / 2, 24, { align: "center" });
   }
   if (ctx.images.logo) pdf.addImage(ctx.images.logo, "PNG", PAGE_W / 2 - 10, 26, 20, 12);
   const contacts = [ctx.branding.address, ctx.branding.phone, ctx.branding.email, ctx.branding.website]
@@ -768,7 +964,7 @@ function drawHeaderE(ctx: Ctx, blankLetter: boolean): void {
   pdf.setFontSize(7.5);
   pdf.setFont("helvetica", "normal");
   pdf.setTextColor(...rgb("#5b626b"));
-  txt(pdf,contacts, PAGE_W / 2, 46, { align: "center" });
+  txt(pdf, fitText(pdf, contacts, PAGE_W - MARGIN * 2), PAGE_W / 2, 46, { align: "center" });
   pdf.setDrawColor(...rgb("#22262b"));
   pdf.setLineWidth(0.6);
   pdf.line(MARGIN, 50, PAGE_W - MARGIN, 50);
@@ -780,13 +976,13 @@ function drawHeaderE(ctx: Ctx, blankLetter: boolean): void {
     pdf.setFontSize(8);
     pdf.setFont("helvetica", "bold");
     pdf.setTextColor(...rgb("#ffffff"));
-    txt(pdf,kickerFor(ctx.doc), MARGIN + 4, 64);
+    txt(pdf, kickerFor(ctx.doc), MARGIN + 4, 64);
     pdf.setFontSize(13);
-    txt(pdf,headingFor(ctx.doc), MARGIN + 4, 72);
+    txt(pdf, headingFor(ctx.doc), MARGIN + 4, 72);
     pdf.setFontSize(8);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#ffffff"));
-    txt(pdf,`NO. ${ctx.doc.number}   DATE ${formatDate(ctx.doc.issueDate)}`, PAGE_W - MARGIN - 4, 64, { align: "right" });
+    txt(pdf, `NO. ${ctx.doc.number}   DATE ${formatDate(ctx.doc.issueDate)}`, PAGE_W - MARGIN - 4, 64, { align: "right" });
     pdf.setFontSize(9);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#22262b"));
@@ -794,9 +990,120 @@ function drawHeaderE(ctx: Ctx, blankLetter: boolean): void {
     pdf.setFontSize(9);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#22262b"));
-    txt(pdf,ctx.branding.companyName.toUpperCase(), PAGE_W / 2, 150, { align: "center" });
+    txt(pdf, ctx.branding.companyName.toUpperCase(), PAGE_W / 2, 150, { align: "center" });
   }
 }
+
+// ---------- document bodies ----------
+
+function drawLetterBody(ctx: Ctx): void {
+  const doc = ctx.doc;
+  kickerFlow(ctx, "To");
+  paragraph(ctx, doc.recipientName || doc.client?.companyName || "Client", { size: 10, bold: true, leading: 4.8 });
+  const address = doc.recipientAddress || doc.client?.address || "";
+  if (address) paragraph(ctx, address, { size: 9, color: "#3a3f45", leading: 4.4 });
+  ctx.y += 3;
+  const subject = doc.subject || doc.title;
+  if (subject) paragraph(ctx, subject, { size: 12, bold: true, color: ctx.palette.primary, leading: 5.4, after: 2 });
+  if (doc.body) paragraph(ctx, doc.body, { size: 9.4, leading: 4.8, color: "#2a2f35", after: 2 });
+  paragraph(ctx, "Yours faithfully,", { size: 9.4, leading: 4.8, after: 4 });
+  signOff(ctx, false, false);
+}
+
+function drawInvoiceBody(ctx: Ctx, numbered: boolean, formalDouble: boolean, hidePayment: boolean, hideStamp: boolean): void {
+  const doc = ctx.doc;
+  metaBand(ctx, doc.type === "invoice" ? "Bill To" : "Prepared For", [
+    [doc.type === "invoice" ? "Invoice No." : "Quote No.", doc.number],
+    ["Issue Date", formatDate(doc.issueDate)],
+    [doc.type === "invoice" ? "Due Date" : "Valid Until", formatDate(doc.type === "invoice" ? doc.dueDate : doc.validityDate)],
+    ["Reference", doc.reference || ctx.job?.code || "—"],
+  ]);
+  if (doc.title) paragraph(ctx, doc.title, { size: 11, bold: true, leading: 5.2, after: 1.5 });
+  lineItemsTable(ctx, numbered);
+  summaryArea(ctx, { hidePayment });
+  if (doc.notes) paragraph(ctx, doc.notes, { size: 8.4, color: "#3a3f45", leading: 4, after: 1.5 });
+  if (doc.terms) paragraph(ctx, doc.terms, { size: 8.4, color: "#3a3f45", leading: 4, after: 1.5 });
+  ctx.y += 2;
+  signOff(ctx, formalDouble, hideStamp);
+}
+
+function drawJobCardBody(ctx: Ctx, numbered: boolean): void {
+  const doc = ctx.doc;
+  metaBand(ctx, "Client & Site", [
+    ["Work Order", doc.number],
+    ["Job Ref", doc.reference || ctx.job?.code || "—"],
+    ["Issue Date", formatDate(doc.issueDate)],
+    ["Lead Tech", doc.technicianLead || ctx.technicians[0]?.name || "—"],
+  ]);
+  if (doc.title) paragraph(ctx, doc.title, { size: 11, bold: true, leading: 5.2, after: 1.5 });
+  if (ctx.technicians.length > 0) {
+    kickerFlow(ctx, "Assigned Crew");
+    crewTable(ctx, ctx.technicians);
+  }
+  kickerFlow(ctx, "Scope of Works & Materials");
+  lineItemsTable(ctx, numbered);
+  if (doc.notes) paragraph(ctx, doc.notes, { size: 8.4, color: "#3a3f45", leading: 4, after: 1.5 });
+  ctx.y += 4;
+  signOff(ctx, false, true);
+}
+
+function drawCertificateBody(ctx: Ctx): void {
+  const doc = ctx.doc;
+  const clientName = doc.recipientName || doc.client?.companyName || "Client";
+  paragraph(
+    ctx,
+    `This certifies that ${ctx.branding.companyName} has duly executed and completed the contracted works described below for ${clientName} in accordance with agreed specifications.`,
+    { size: 9.4, leading: 4.8, color: "#2a2f35", after: 4 }
+  );
+  metaBand(ctx, "Client & Site Location", [
+    ["Certificate No.", doc.number],
+    ["Job Ref", doc.reference || ctx.job?.code || "—"],
+    ["Completion Date", formatDate(doc.issueDate)],
+    ["Lead Technician", doc.technicianLead || "—"],
+  ]);
+  ctx.y += 2;
+  calloutBox(ctx, "Summary of Works Completed", doc.workCompleted || doc.notes || doc.title);
+  signOff(ctx, true, false);
+}
+
+// ---------- footers ----------
+
+function footer(ctx: Ctx, page: number, total: number): void {
+  const pdf = ctx.pdf;
+  const x = ctx.frame.x;
+  const w = ctx.frame.w;
+  const y = PAGE_H - 14;
+  rule(ctx, x, y - 8, w, "#d8d2c6");
+
+  const label = total > 1 ? `${DOCUMENT_TYPE_LABEL[ctx.doc.type]} · Page ${page} of ${total}` : DOCUMENT_TYPE_LABEL[ctx.doc.type];
+  setFont(pdf, 6.9, false, "#8a9099");
+  const labelW = pdf.getTextWidth(label);
+  txt(pdf, label, x + w, y, { align: "right" });
+
+  setFont(pdf, 7.6, true, "#22262b");
+  txt(pdf, fitText(pdf, ctx.branding.companyName, w - labelW - 4), x, y);
+
+  const parts = [ctx.branding.address, ctx.branding.phone, ctx.branding.email, ctx.branding.website].filter(Boolean);
+  setFont(pdf, 7.6, false, "#5b626b");
+  let details = parts.join("  ·  ");
+  while (parts.length > 1 && pdf.getTextWidth(details) > w) {
+    parts.pop();
+    details = parts.join("  ·  ");
+  }
+  txt(pdf, fitText(pdf, details, w), x, y + 3.6);
+}
+
+function stampFooters(ctx: Ctx): void {
+  const pdf = ctx.pdf;
+  const total = pdf.getNumberOfPages();
+  for (let page = 1; page <= total; page++) {
+    pdf.setPage(page);
+    footer(ctx, page, total);
+  }
+  pdf.setPage(total);
+}
+
+// ---------- entry point ----------
 
 export async function buildDocumentPdfBlob(input: DocumentPdfInput): Promise<Blob> {
   const { document: doc, branding, job, technicians = [] } = input;
@@ -807,6 +1114,9 @@ export async function buildDocumentPdfBlob(input: DocumentPdfInput): Promise<Blo
     stamp: await fetchImage(branding.stampUrl),
     signature: await fetchImage(branding.signatureUrl),
   };
+  const tpl: DocumentTemplate =
+    doc.template === "B" || doc.template === "C" || doc.template === "D" || doc.template === "E" ? doc.template : "A";
+  const frame = FRAMES[tpl];
   const ctx: Ctx = {
     pdf,
     doc,
@@ -816,11 +1126,10 @@ export async function buildDocumentPdfBlob(input: DocumentPdfInput): Promise<Blo
     palette,
     currency: branding.currency || "KES",
     images,
+    tpl,
+    frame,
+    y: frame.top,
   };
-  const tpl =
-    doc.template === "B" || doc.template === "C" || doc.template === "D" || doc.template === "E"
-      ? doc.template
-      : "A";
   const blankLetter = doc.type === "letterhead" && doc.letterheadMode === "blank";
 
   if (tpl === "A") drawHeaderA(ctx, blankLetter);
@@ -834,21 +1143,21 @@ export async function buildDocumentPdfBlob(input: DocumentPdfInput): Promise<Blo
     pdf.setFontSize(34);
     pdf.setFont("helvetica", "bold");
     pdf.setTextColor(...rgb("#e6e1d6"));
-    txt(pdf,branding.companyName.toUpperCase(), PAGE_W / 2, PAGE_H / 2 - 8, { align: "center" });
+    txt(pdf, branding.companyName.toUpperCase(), PAGE_W / 2, PAGE_H / 2 - 8, { align: "center" });
     pdf.setFontSize(11);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#b8b2a6"));
-    txt(pdf,branding.tagline || "", PAGE_W / 2, PAGE_H / 2 + 2, { align: "center" });
+    txt(pdf, branding.tagline || "", PAGE_W / 2, PAGE_H / 2 + 2, { align: "center" });
   } else if (doc.type === "letterhead") {
-    drawLetterBody(ctx, tpl === "D" ? 60 : tpl === "E" ? 82 : 58);
+    drawLetterBody(ctx);
   } else if (doc.type === "job_card") {
-    drawJobCardBody(ctx, tpl === "D" ? 60 : tpl === "E" ? 82 : 58, tpl === "B");
+    drawJobCardBody(ctx, tpl === "B");
   } else if (doc.type === "certificate") {
-    drawCertificateBody(ctx, tpl === "D" ? 60 : tpl === "E" ? 82 : 58);
+    drawCertificateBody(ctx);
   } else {
-    drawInvoiceBody(ctx, tpl === "D" ? 60 : tpl === "E" ? 82 : 58, tpl === "B", false, false, false);
+    drawInvoiceBody(ctx, tpl === "B", tpl === "E", tpl === "D", tpl === "D");
   }
 
-  footer(ctx);
+  stampFooters(ctx);
   return pdf.output("blob");
 }

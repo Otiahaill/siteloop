@@ -1,26 +1,30 @@
 package com.siteloop.app;
 
 import android.Manifest;
-import android.app.Activity;
-import android.content.pm.PackageManager;
 import android.media.MediaRecorder;
 import android.os.Build;
-import androidx.core.content.ContextCompat;
 import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
 import java.io.File;
 import java.util.Base64;
 
 /**
  * Native audio recorder (Android MediaRecorder -> AAC/M4A or AMR/3GP).
  * Returns the recording as base64 so the app can upload it like any other evidence.
- * start() resolves with "permission" when the microphone permission had to be requested;
- * call start() again after the system dialog.
+ *
+ * The microphone permission is requested through Capacitor's permission callback,
+ * so start() resolves only once recording has really begun (a first-run tap is enough).
  */
-@CapacitorPlugin(name = "Record")
+@CapacitorPlugin(
+    name = "Record",
+    permissions = { @Permission(alias = "microphone", strings = { Manifest.permission.RECORD_AUDIO }) }
+)
 public class RecordPlugin extends Plugin {
     private MediaRecorder recorder;
     private File file;
@@ -28,17 +32,44 @@ public class RecordPlugin extends Plugin {
 
     @PluginMethod
     public void start(PluginCall call) {
-        Activity activity = getActivity();
-        if (activity == null) {
+        if (getPermissionState("microphone") != PermissionState.GRANTED) {
+            requestPermissionForAlias("microphone", call, "microphoneCallback");
+            return;
+        }
+        beginRecording(call);
+    }
+
+    @PermissionCallback
+    private void microphoneCallback(PluginCall call) {
+        if (getPermissionState("microphone") == PermissionState.GRANTED) {
+            beginRecording(call);
+        } else {
+            call.reject("Microphone permission is denied.");
+        }
+    }
+
+    private void beginRecording(PluginCall call) {
+        if (getActivity() == null) {
             call.reject("No activity");
             return;
         }
-        if (ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            activity.requestPermissions(new String[] { Manifest.permission.RECORD_AUDIO }, 1001);
-            JSObject needsPermission = new JSObject();
-            needsPermission.put("needsPermission", true);
-            call.resolve(needsPermission);
-            return;
+        // A previous take that was never stopped keeps the mic busy — release it.
+        if (recorder != null) {
+            try {
+                recorder.stop();
+            } catch (Exception ignored) {
+                /* the take may have been too short to stop cleanly */
+            }
+            try {
+                recorder.release();
+            } catch (Exception ignored) {
+                /* ignore */
+            }
+            recorder = null;
+            if (file != null) {
+                file.delete();
+                file = null;
+            }
         }
         try {
             File cache = getContext().getCacheDir();
@@ -96,7 +127,7 @@ public class RecordPlugin extends Plugin {
             byte[] bytes = bos.toByteArray();
             JSObject result = new JSObject();
             result.put("base64", Base64.getEncoder().encodeToString(bytes));
-            result.put("mimeType", Build.VERSION.SDK_INT >= 26 ? "audio/mp4" : "audio/3gp");
+            result.put("mimeType", Build.VERSION.SDK_INT >= 26 ? "audio/mp4" : "audio/3gpp");
             result.put("durationMs", System.currentTimeMillis() - startedAt);
             result.put("bytes", bytes.length);
             call.resolve(result);
