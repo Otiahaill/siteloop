@@ -6,6 +6,7 @@ import { useCache } from "../cache-context";
 import { DocumentPreview } from "../components/DocumentPreview";
 import { LogoColorSwatches } from "../components/LogoColorSwatches";
 import { TemplatePicker } from "../components/TemplatePicker";
+import { apiUrl } from "../lib/api-base";
 import { extractLogoColors } from "../lib/logo-colors";
 import { useSession } from "../session";
 import { useTheme } from "../theme";
@@ -65,6 +66,7 @@ export function BrandStudioPage() {
       primaryColor: draft.primaryColor,
       accentColor: draft.accentColor,
       defaultTemplate: draft.defaultTemplate,
+      googleReviewUrl: draft.googleReviewUrl,
     });
     setBranding(updated);
     setBrandingCache(updated);
@@ -78,7 +80,7 @@ export function BrandStudioPage() {
     const form = new FormData();
     form.set("kind", kind);
     form.set("file", file);
-    const response = await fetch("/api/branding/upload", { method: "POST", body: form, credentials: "include" });
+    const response = await fetch(apiUrl("/api/branding/upload"), { method: "POST", body: form, credentials: "include" });
     const updated = (await response.json()) as Branding;
     setBranding(updated);
     setBrandingCache(updated);
@@ -159,6 +161,14 @@ export function BrandStudioPage() {
             <label className="field">
               <span>Website</span>
               <input value={draft.website} onChange={(event) => setDraft({ ...draft, website: event.target.value })} />
+            </label>
+            <label className="field" style={{ gridColumn: "1 / -1" }}>
+              <span>Google review link</span>
+              <input
+                value={draft.googleReviewUrl ?? ""}
+                onChange={(event) => setDraft({ ...draft, googleReviewUrl: event.target.value })}
+                placeholder="https://search.google.com/local/writereview?placeid=..."
+              />
             </label>
             <label className="field">
               <span>KRA PIN</span>
@@ -253,7 +263,7 @@ export function BrandStudioPage() {
               <input type="file" accept="image/*" onChange={(event) => void upload("logo", event.target.files?.[0])} />
               {draft.logoUrl ? (
                 <div className="row" style={{ alignItems: "center", gap: 10, flexWrap: "wrap", marginTop: 6 }}>
-                  <img className="brand-logo-img" src={draft.logoUrl} alt="Business logo" width={40} height={40} style={{ width: 40, height: 40 }} />
+                  <img className="brand-logo-img" src={apiUrl(draft.logoUrl)} alt="Business logo" width={40} height={40} style={{ width: 40, height: 40 }} />
                   <span className="muted" style={{ fontSize: 12 }}>Your logo is also the app logo, tab icon and install icon.</span>
                   <button
                     className="btn btn-primary"

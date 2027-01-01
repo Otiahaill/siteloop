@@ -6,6 +6,8 @@ import { clearAllOrgCaches } from "./cache";
 type MeResponse = {
   user: SessionUser;
   organizationId: string;
+  role: string;
+  technicianId: string | null;
   onboardingCompleted: boolean;
   workspaces: Workspace[];
   branding: Branding | null;
@@ -15,6 +17,8 @@ type SessionContextValue = {
   loading: boolean;
   user: SessionUser | null;
   organizationId: string | null;
+  role: string;
+  technicianId: string | null;
   onboardingCompleted: boolean;
   workspaces: Workspace[];
   branding: Branding | null;
@@ -46,6 +50,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(!cached);
   const [user, setUser] = useState<SessionUser | null>(cached?.user ?? null);
   const [organizationId, setOrganizationId] = useState<string | null>(cached?.organizationId ?? null);
+  const [role, setRole] = useState(cached?.role ?? "owner");
+  const [technicianId, setTechnicianId] = useState<string | null>(cached?.technicianId ?? null);
   const [onboardingCompleted, setOnboardingCompleted] = useState(cached ? Boolean(cached.onboardingCompleted) : true);
   const [workspaces, setWorkspaces] = useState<Workspace[]>(cached?.workspaces ?? []);
   const [branding, setBranding] = useState<Branding | null>(cached?.branding ?? null);
@@ -53,6 +59,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const applyMe = (me: MeResponse) => {
     setUser(me.user);
     setOrganizationId(me.organizationId);
+    setRole(me.role || "owner");
+    setTechnicianId(me.technicianId ?? null);
     setOnboardingCompleted(Boolean(me.onboardingCompleted));
     setWorkspaces(me.workspaces);
     setBranding(me.branding);
@@ -62,6 +70,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const clearSession = () => {
     setUser(null);
     setOrganizationId(null);
+    setRole("owner");
+    setTechnicianId(null);
     setOnboardingCompleted(true);
     setWorkspaces([]);
     setBranding(null);
@@ -94,6 +104,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       loading,
       user,
       organizationId,
+      role,
+      technicianId,
       onboardingCompleted,
       workspaces,
       branding,
@@ -114,7 +126,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         clearSession();
       },
     }),
-    [loading, user, organizationId, onboardingCompleted, workspaces, branding],
+    [loading, user, organizationId, role, technicianId, onboardingCompleted, workspaces, branding],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

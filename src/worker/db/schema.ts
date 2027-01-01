@@ -5,12 +5,16 @@ export const organizations = sqliteTable("organizations", {
   name: text("name").notNull(),
   slug: text("slug").notNull().unique(),
   onboardingCompleted: integer("onboarding_completed", { mode: "boolean" }).notNull().default(false),
+  plan: text("plan").notNull().default("team"),
+  seatLimit: integer("seat_limit").notNull().default(5),
+  extraSeats: integer("extra_seats").notNull().default(0),
   createdAt: text("created_at").notNull(),
 });
 
 export const users = sqliteTable("users", {
   id: text("id").primaryKey(),
   email: text("email").notNull().unique(),
+  phone: text("phone").notNull().default(""),
   name: text("name").notNull(),
   passwordHash: text("password_hash").notNull(),
   createdAt: text("created_at").notNull(),
@@ -23,6 +27,7 @@ export const memberships = sqliteTable(
     organizationId: text("organization_id").notNull(),
     userId: text("user_id").notNull(),
     role: text("role").notNull(),
+    technicianId: text("technician_id"),
     createdAt: text("created_at").notNull(),
   },
   (table) => [
@@ -69,6 +74,7 @@ export const branding = sqliteTable("branding", {
   primaryColor: text("primary_color").notNull().default("#141619"),
   accentColor: text("accent_color").notNull().default("#D97706"),
   defaultTemplate: text("default_template").notNull().default("A"),
+  googleReviewUrl: text("google_review_url").notNull().default(""),
 });
 
 export const clients = sqliteTable(
@@ -101,6 +107,8 @@ export const technicians = sqliteTable(
     rateUnit: text("rate_unit").notNull().default("daily"),
     availability: text("availability").notNull().default("available"),
     notes: text("notes").notNull().default(""),
+    email: text("email").notNull().default(""),
+    userId: text("user_id"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
@@ -212,6 +220,9 @@ export const media = sqliteTable("media", {
   width: integer("width"),
   height: integer("height"),
   durationMs: integer("duration_ms"),
+  taskId: text("task_id"),
+  slot: text("slot"),
+  dataUrl: text("data_url"),
   createdAt: text("created_at").notNull(),
   createdBy: text("created_by").notNull(),
 }, (table) => [
@@ -228,3 +239,87 @@ export const notes = sqliteTable("notes", {
 }, (table) => [
   index("notes_job").on(table.jobId),
 ]);
+
+export const invites = sqliteTable(
+  "invites",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id").notNull(),
+    role: text("role").notNull(),
+    name: text("name").notNull(),
+    phone: text("phone").notNull().default(""),
+    email: text("email").notNull().default(""),
+    trade: text("trade").notNull().default(""),
+    technicianId: text("technician_id"),
+    tokenHash: text("token_hash").notNull().unique(),
+    createdBy: text("created_by").notNull(),
+    expiresAt: text("expires_at").notNull(),
+    acceptedAt: text("accepted_at"),
+    acceptedBy: text("accepted_by"),
+    revokedAt: text("revoked_at"),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [index("invites_org").on(table.organizationId)],
+);
+
+export const jobTasks = sqliteTable(
+  "job_tasks",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id").notNull(),
+    jobId: text("job_id").notNull(),
+    name: text("name").notNull(),
+    done: integer("done", { mode: "boolean" }).notNull().default(false),
+    workDone: text("work_done").notNull().default("[]"),
+    notes: text("notes").notNull().default(""),
+    sortOrder: integer("sort_order").notNull().default(0),
+    beforeMediaId: text("before_media_id"),
+    afterMediaId: text("after_media_id"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [index("job_tasks_job").on(table.jobId), index("job_tasks_org").on(table.organizationId)],
+);
+
+export const jobProofs = sqliteTable("job_proofs", {
+  jobId: text("job_id").primaryKey(),
+  organizationId: text("organization_id").notNull(),
+  status: text("status").notNull().default("draft"),
+  workNotes: text("work_notes").notNull().default(""),
+  safetyAreaSafe: integer("safety_area_safe", { mode: "boolean" }).notNull().default(false),
+  safetyToolsAccounted: integer("safety_tools_accounted", { mode: "boolean" }).notNull().default(false),
+  submittedAt: text("submitted_at"),
+  submittedBy: text("submitted_by"),
+  approvedAt: text("approved_at"),
+  approvedBy: text("approved_by"),
+  completedOn: text("completed_on"),
+  reportToken: text("report_token"),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const jobReviews = sqliteTable(
+  "job_reviews",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id").notNull(),
+    jobId: text("job_id").notNull(),
+    rating: integer("rating").notNull(),
+    body: text("body").notNull().default(""),
+    sentToGoogle: integer("sent_to_google", { mode: "boolean" }).notNull().default(false),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [index("job_reviews_job").on(table.jobId), index("job_reviews_org").on(table.organizationId)],
+);
+
+export const jobReviewComments = sqliteTable(
+  "job_review_comments",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id").notNull(),
+    reviewId: text("review_id").notNull(),
+    taskId: text("task_id"),
+    taskName: text("task_name").notNull().default(""),
+    comment: text("comment").notNull().default(""),
+  },
+  (table) => [index("job_review_comments_review").on(table.reviewId)],
+);

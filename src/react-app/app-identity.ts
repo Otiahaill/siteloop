@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { apiUrl } from "./lib/api-base";
 
 const DEFAULT_TITLE = "Site Loop";
 const DEFAULT_ICON = "/favicon.png";
@@ -30,7 +31,8 @@ export function useAppIdentity(branding: { companyName?: string; logoUrl?: strin
       .querySelectorAll('link[rel="icon"]:not([data-app-icon]), link[rel="apple-touch-icon"]:not([data-app-icon])')
       .forEach((node) => node.remove());
     if (logoUrl) {
-      const bust = logoUrl.startsWith("data:") ? logoUrl : `${logoUrl}${logoUrl.includes("?") ? "&" : "?"}v=${encodeURIComponent(logoUrl).length}-${Date.now()}`;
+      const resolved = apiUrl(logoUrl);
+      const bust = resolved.startsWith("data:") ? resolved : `${resolved}${resolved.includes("?") ? "&" : "?"}v=${encodeURIComponent(resolved).length}-${Date.now()}`;
       setLink("icon", bust);
       setLink("apple-touch-icon", bust);
       document.title = companyName || DEFAULT_TITLE;

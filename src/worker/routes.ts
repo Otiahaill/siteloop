@@ -1,0 +1,529 @@
+import { and, desc, eq } from "drizzle-orm";
+import type { DrizzleD1Database } from "drizzle-orm/d1";
+import type { Hono } from "hono";
+import { setCookie } from "hono/cookie";
+import { z } from "zod";
+import { newId } from "./crypto";
+import { mapClient, mapJob, mapMedia, mapTechnician } from "./db/map";
+import {
+  branding,
+  clients,
+  invites,
+  jobProofs,
+  jobReviewComments,
+  jobReviews,
+  jobTasks,
+  jobs,
+  media,
+  technicians,
+} from "./db/schema";
+import {
+  approveProof,
+  assignedJobIds,
+  ensureProof,
+  loadReviews,
+  loadTasks,
+  mapProof,
+  publicReportPayload,
+  technicianAssigned,
+  technicianIdForUser,
+} from "./proof";
+import { isOffice, isOwner } from "./roles";
+import { acceptInvite, createInvite, listInvites, listTeam, readInvite, seatUsage } from "./team";
+
+type Db = DrizzleD1Database<Record<string, never>>;
+
+type AppEnv = {
+  Bindings: Env;
+  Variables: {
+    userId: string;
+    organizationId: string;
+    role: string;
+  };
+};
+
+type Helpers = {
+  dbOf: (env: Env) => Db;
+  nowIso: () => string;
+  issueSession: (c: { env: Env; req: { url: string } }, userId: string, organizationId: string) => Promise<string>;
+  cookieSecure: (url: string) => boolean;
+  sessionCookie: (c: { req: { url: string; header: (name: string) => string | undefined } }) => {
+    httpOnly: boolean;
+    path: string;
+    sameSite: "None" | "Lax";
+    secure: boolean;
+    maxAge: number;
+  };
+  COOKIE: string;
+  SESSION_DAYS: number;
+};
+
+async function hydrateAssignedJob(db: Db, organizationId: string, jobId: string) {
+  const row = await db
+    .select()
+    .from(jobs)
+    .where(and(eq(jobs.id, jobId), eq(jobs.organizationId, organizationId)))
+    .get();
+  if (!row) return null;
+  const client = row.clientId
+    ? await db
+        .select()
+        .from(clients)
+        .where(and(eq(clients.id, row.clientId), eq(clients.organizationId, organizationId)))
+        .get()
+    : null;
+  const proof = await ensureProof(db, organizationId, jobId);
+  const tasks = await loadTasks(db, organizationId, jobId);
+  return mapJob(row, {
+    client: client ? mapClient(client) : null,
+    tasks,
+    proof: mapProof(proof),
+  });
+}
+
+export function registerTeamProofRoutes(app: Hono<AppEnv>, helpers: Helpers) {
+  const { dbOf, nowIso } = helpers;
+
+  app.get("/api/team", async (c) => {
+    if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
+    const db = dbOf(c.env);
+    const org = c.get("organizationId");
+    return c.json({
+      members: await listTeam(db, org),
+      invites: await listInvites(db, org),
+      seats: await seatUsage(db, org),
+      canInviteManagers: isOwner(c.get("role")),
+    });
+  });
+
+  app.post("/api/team/invites", async (c) => {
+    if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
+    const parsed = z
+      .object({
+        role: z.enum(["manager", "technician"]),
+        name: z.string().min(2),
+        phone: z.string().optional().default(""),
+        email: z.string().optional().default(""),
+        trade: z.string().optional().default(""),
+        technicianId: z.string().nullable().optional(),
+      })
+      .safeParse(await c.req.json());
+    if (!parsed.success) return c.json({ error: "Name and role are required." }, 400);
+    const created = await createInvite(dbOf(c.env), {
+      organizationId: c.get("organizationId"),
+      createdBy: c.get("userId"),
+      actorRole: c.get("role"),
+      role: parsed.data.role,
+      name: parsed.data.name.trim(),
+      phone: parsed.data.phone.trim(),
+      email: parsed.data.email.trim().toLowerCase(),
+      trade: parsed.data.trade.trim(),
+      technicianId: parsed.data.technicianId,
+    });
+    if (!created.ok) return c.json({ error: created.error }, created.status);
+    const origin = new URL(c.req.url).origin;
+    return c.json(
+      {
+        ...created.invite,
+        inviteUrl: `${origin}/join/${created.invite.token}`,
+      },
+      201,
+    );
+  });
+
+  app.delete("/api/team/invites/:id", async (c) => {
+    if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
+    const db = dbOf(c.env);
+    const row = await db
+      .select()
+      .from(invites)
+      .where(and(eq(invites.id, c.req.param("id")), eq(invites.organizationId, c.get("organizationId"))))
+      .get();
+    if (!row) return c.json({ error: "Invite not found." }, 404);
+    await db.update(invites).set({ revokedAt: nowIso() }).where(eq(invites.id, row.id));
+    return c.json({ ok: true });
+  });
+
+  app.get("/api/invites/:token", async (c) => {
+    const found = await readInvite(dbOf(c.env), c.req.param("token"));
+    if (!found.ok) return c.json({ error: found.error }, found.status);
+    return c.json(found.invite);
+  });
+
+  app.post("/api/invites/:token/accept", async (c) => {
+    const parsed = z
+      .object({
+        password: z.string().min(8),
+        email: z.string().email().optional(),
+        phone: z.string().optional(),
+      })
+      .safeParse(await c.req.json());
+    if (!parsed.success) return c.json({ error: "Set a password of at least 8 characters." }, 400);
+    const accepted = await acceptInvite(dbOf(c.env), c.req.param("token"), parsed.data);
+    if (!accepted.ok) return c.json({ error: accepted.error }, accepted.status);
+    const signed = await helpers.issueSession(c, accepted.userId, accepted.organizationId);
+    setCookie(c, helpers.COOKIE, signed, helpers.sessionCookie(c));
+    return c.json({ ok: true, role: accepted.role });
+  });
+
+  app.get("/api/field/jobs", async (c) => {
+    const db = dbOf(c.env);
+    const org = c.get("organizationId");
+    let jobIds: string[] | null = null;
+    if (c.get("role") === "technician") {
+      const techId = await technicianIdForUser(db, org, c.get("userId"));
+      if (!techId) return c.json([]);
+      jobIds = await assignedJobIds(db, org, techId);
+    }
+    const rows = await db.select().from(jobs).where(eq(jobs.organizationId, org)).orderBy(desc(jobs.updatedAt));
+    const filtered = jobIds ? rows.filter((row) => jobIds!.includes(row.id)) : rows;
+    const hydrated = [];
+    for (const row of filtered) {
+      const job = await hydrateAssignedJob(db, org, row.id);
+      if (job) hydrated.push(job);
+    }
+    return c.json(hydrated);
+  });
+
+  app.get("/api/field/jobs/:id", async (c) => {
+    const db = dbOf(c.env);
+    const org = c.get("organizationId");
+    const jobId = c.req.param("id");
+    if (c.get("role") === "technician") {
+      const techId = await technicianIdForUser(db, org, c.get("userId"));
+      if (!techId || !(await technicianAssigned(db, org, jobId, techId))) return c.json({ error: "Job not found." }, 404);
+    }
+    const job = await hydrateAssignedJob(db, org, jobId);
+    if (!job) return c.json({ error: "Job not found." }, 404);
+    const notes = await loadReviews(db, org, jobId);
+    return c.json({ ...job, reviews: isOffice(c.get("role")) ? notes : [] });
+  });
+
+  app.post("/api/field/jobs/:id/tasks", async (c) => {
+    const db = dbOf(c.env);
+    const org = c.get("organizationId");
+    const jobId = c.req.param("id");
+    if (c.get("role") === "technician") {
+      const techId = await technicianIdForUser(db, org, c.get("userId"));
+      if (!techId || !(await technicianAssigned(db, org, jobId, techId))) return c.json({ error: "Job not found." }, 404);
+    } else if (!isOffice(c.get("role"))) {
+      return c.json({ error: "Not allowed." }, 403);
+    }
+    const parsed = z.object({ name: z.string().min(1), workDone: z.array(z.string()).optional() }).safeParse(await c.req.json());
+    if (!parsed.success) return c.json({ error: "Task name is required." }, 400);
+    const existing = await db.select().from(jobTasks).where(and(eq(jobTasks.jobId, jobId), eq(jobTasks.organizationId, org)));
+    if (existing.length >= 10) return c.json({ error: "A job can have at most 10 tasks." }, 400);
+    const stamp = nowIso();
+    const id = newId("tsk");
+    await db.insert(jobTasks).values({
+      id,
+      organizationId: org,
+      jobId,
+      name: parsed.data.name.trim(),
+      done: false,
+      workDone: JSON.stringify(parsed.data.workDone ?? []),
+      notes: "",
+      sortOrder: existing.length,
+      createdAt: stamp,
+      updatedAt: stamp,
+    });
+    await ensureProof(db, org, jobId);
+    return c.json(await hydrateAssignedJob(db, org, jobId), 201);
+  });
+
+  app.patch("/api/field/tasks/:id", async (c) => {
+    const db = dbOf(c.env);
+    const org = c.get("organizationId");
+    const task = await db
+      .select()
+      .from(jobTasks)
+      .where(and(eq(jobTasks.id, c.req.param("id")), eq(jobTasks.organizationId, org)))
+      .get();
+    if (!task) return c.json({ error: "Task not found." }, 404);
+    if (c.get("role") === "technician") {
+      const techId = await technicianIdForUser(db, org, c.get("userId"));
+      if (!techId || !(await technicianAssigned(db, org, task.jobId, techId))) return c.json({ error: "Task not found." }, 404);
+    }
+    const parsed = z
+      .object({
+        name: z.string().min(1).optional(),
+        done: z.boolean().optional(),
+        workDone: z.array(z.string()).optional(),
+        notes: z.string().optional(),
+        beforeMediaId: z.string().nullable().optional(),
+        afterMediaId: z.string().nullable().optional(),
+      })
+      .safeParse(await c.req.json());
+    if (!parsed.success) return c.json({ error: "Invalid task payload." }, 400);
+    await db
+      .update(jobTasks)
+      .set({
+        name: parsed.data.name ?? task.name,
+        done: parsed.data.done ?? task.done,
+        workDone: parsed.data.workDone ? JSON.stringify(parsed.data.workDone) : task.workDone,
+        notes: parsed.data.notes ?? task.notes,
+        beforeMediaId: parsed.data.beforeMediaId === undefined ? task.beforeMediaId : parsed.data.beforeMediaId,
+        afterMediaId: parsed.data.afterMediaId === undefined ? task.afterMediaId : parsed.data.afterMediaId,
+        updatedAt: nowIso(),
+      })
+      .where(eq(jobTasks.id, task.id));
+    return c.json(await hydrateAssignedJob(db, org, task.jobId));
+  });
+
+  app.delete("/api/field/tasks/:id", async (c) => {
+    const db = dbOf(c.env);
+    const org = c.get("organizationId");
+    const task = await db
+      .select()
+      .from(jobTasks)
+      .where(and(eq(jobTasks.id, c.req.param("id")), eq(jobTasks.organizationId, org)))
+      .get();
+    if (!task) return c.json({ error: "Task not found." }, 404);
+    if (c.get("role") === "technician") {
+      const techId = await technicianIdForUser(db, org, c.get("userId"));
+      if (!techId || !(await technicianAssigned(db, org, task.jobId, techId))) return c.json({ error: "Task not found." }, 404);
+    }
+    await db.delete(jobTasks).where(eq(jobTasks.id, task.id));
+    return c.json(await hydrateAssignedJob(db, org, task.jobId));
+  });
+
+  app.patch("/api/field/jobs/:id/proof", async (c) => {
+    const db = dbOf(c.env);
+    const org = c.get("organizationId");
+    const jobId = c.req.param("id");
+    if (c.get("role") === "technician") {
+      const techId = await technicianIdForUser(db, org, c.get("userId"));
+      if (!techId || !(await technicianAssigned(db, org, jobId, techId))) return c.json({ error: "Job not found." }, 404);
+    } else if (!isOffice(c.get("role"))) {
+      return c.json({ error: "Not allowed." }, 403);
+    }
+    const parsed = z
+      .object({
+        workNotes: z.string().optional(),
+        safetyAreaSafe: z.boolean().optional(),
+        safetyToolsAccounted: z.boolean().optional(),
+      })
+      .safeParse(await c.req.json());
+    if (!parsed.success) return c.json({ error: "Invalid proof payload." }, 400);
+    const proof = await ensureProof(db, org, jobId);
+    if (proof.status === "approved" && c.get("role") === "technician") {
+      return c.json({ error: "This job proof is already approved." }, 409);
+    }
+    await db
+      .update(jobProofs)
+      .set({
+        workNotes: parsed.data.workNotes ?? proof.workNotes,
+        safetyAreaSafe: parsed.data.safetyAreaSafe ?? proof.safetyAreaSafe,
+        safetyToolsAccounted: parsed.data.safetyToolsAccounted ?? proof.safetyToolsAccounted,
+        updatedAt: nowIso(),
+      })
+      .where(eq(jobProofs.jobId, jobId));
+    return c.json(await hydrateAssignedJob(db, org, jobId));
+  });
+
+  app.post("/api/field/jobs/:id/submit", async (c) => {
+    const db = dbOf(c.env);
+    const org = c.get("organizationId");
+    const jobId = c.req.param("id");
+    if (c.get("role") === "technician") {
+      const techId = await technicianIdForUser(db, org, c.get("userId"));
+      if (!techId || !(await technicianAssigned(db, org, jobId, techId))) return c.json({ error: "Job not found." }, 404);
+    } else if (!isOffice(c.get("role"))) {
+      return c.json({ error: "Not allowed." }, 403);
+    }
+    const tasks = await loadTasks(db, org, jobId);
+    if (!tasks.length) return c.json({ error: "Add at least one task before submitting." }, 400);
+    const proof = await ensureProof(db, org, jobId);
+    if (!proof.safetyAreaSafe || !proof.safetyToolsAccounted) {
+      return c.json({ error: "Complete the safety checklist before submitting." }, 400);
+    }
+    const stamp = nowIso();
+    await db
+      .update(jobProofs)
+      .set({ status: "submitted", submittedAt: stamp, submittedBy: c.get("userId"), updatedAt: stamp })
+      .where(eq(jobProofs.jobId, jobId));
+    await db.update(jobs).set({ status: "in_progress", updatedAt: stamp }).where(and(eq(jobs.id, jobId), eq(jobs.organizationId, org)));
+    return c.json(await hydrateAssignedJob(db, org, jobId));
+  });
+
+  app.post("/api/jobs/:id/proof/approve", async (c) => {
+    if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
+    const db = dbOf(c.env);
+    const org = c.get("organizationId");
+    const jobId = c.req.param("id");
+    const job = await db.select().from(jobs).where(and(eq(jobs.id, jobId), eq(jobs.organizationId, org))).get();
+    if (!job) return c.json({ error: "Job not found." }, 404);
+    const proof = await approveProof(db, org, jobId, c.get("userId"));
+    return c.json({ proof: mapProof(proof), reportUrl: proof.reportToken ? `/r/${proof.reportToken}` : null });
+  });
+
+  app.get("/api/jobs/:id/reviews", async (c) => {
+    if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
+    return c.json(await loadReviews(dbOf(c.env), c.get("organizationId"), c.req.param("id")));
+  });
+
+  app.get("/api/public/reports/:token", async (c) => {
+    const payload = await publicReportPayload(dbOf(c.env), c.req.param("token"));
+    if (!payload) return c.json({ error: "This report is not available." }, 404);
+    return c.json(payload);
+  });
+
+  app.get("/api/public/reports/:token/logo", async (c) => {
+    const db = dbOf(c.env);
+    const proof = await db.select().from(jobProofs).where(eq(jobProofs.reportToken, c.req.param("token"))).get();
+    if (!proof || proof.status !== "approved") return c.json({ error: "Not found." }, 404);
+    const row = await db.select().from(branding).where(eq(branding.organizationId, proof.organizationId)).get();
+    if (!row) return c.json({ error: "Not found." }, 404);
+    if (row.logoDataUrl?.startsWith("data:")) {
+      const [meta, b64] = row.logoDataUrl.split(",");
+      const contentType = meta.slice(5).split(";")[0] || "image/png";
+      const binary = atob(b64 ?? "");
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      return new Response(bytes, { headers: { "Content-Type": contentType } });
+    }
+    if (row.logoKey && c.env.UPLOADS) {
+      const object = await c.env.UPLOADS.get(row.logoKey);
+      if (object) return new Response(object.body, { headers: { "Content-Type": object.httpMetadata?.contentType || "image/png" } });
+    }
+    return c.json({ error: "Not found." }, 404);
+  });
+
+  app.get("/api/public/reports/:token/media/:id", async (c) => {
+    const db = dbOf(c.env);
+    const proof = await db.select().from(jobProofs).where(eq(jobProofs.reportToken, c.req.param("token"))).get();
+    if (!proof || proof.status !== "approved") return c.json({ error: "Not found." }, 404);
+    const row = await db.select().from(media).where(eq(media.id, c.req.param("id"))).get();
+    if (!row || row.jobId !== proof.jobId || row.organizationId !== proof.organizationId) return c.json({ error: "Not found." }, 404);
+    if (row.storageKey.startsWith("demo/")) {
+      return (c.env as unknown as { ASSETS: Fetcher }).ASSETS.fetch(new Request(new URL(`/${row.storageKey}`, c.req.url)));
+    }
+    if (row.dataUrl?.startsWith("data:")) {
+      const [meta, b64] = row.dataUrl.split(",");
+      const contentType = meta.slice(5).split(";")[0] || row.mimeType;
+      const binary = atob(b64 ?? "");
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      return new Response(bytes, { headers: { "Content-Type": contentType } });
+    }
+    if (!c.env.UPLOADS) return c.json({ error: "Not found." }, 404);
+    const object = await c.env.UPLOADS.get(row.storageKey);
+    if (!object) return c.json({ error: "Not found." }, 404);
+    return new Response(object.body, { headers: { "Content-Type": row.mimeType } });
+  });
+
+  app.post("/api/public/reports/:token/review", async (c) => {
+    const db = dbOf(c.env);
+    const token = c.req.param("token");
+    const proof = await db.select().from(jobProofs).where(eq(jobProofs.reportToken, token)).get();
+    if (!proof || proof.status !== "approved") return c.json({ error: "This report is not available." }, 404);
+    const parsed = z
+      .object({
+        rating: z.number().int().min(1).max(5),
+        review: z.string().max(500).optional().default(""),
+        sentToGoogle: z.boolean().optional().default(false),
+        tasks: z
+          .array(z.object({ taskId: z.string().optional(), name: z.string().optional(), comment: z.string().max(500).optional() }))
+          .optional()
+          .default([]),
+      })
+      .safeParse(await c.req.json());
+    if (!parsed.success) return c.json({ error: "Choose a star rating first." }, 400);
+    const stamp = nowIso();
+    const reviewId = newId("rev");
+    await db.insert(jobReviews).values({
+      id: reviewId,
+      organizationId: proof.organizationId,
+      jobId: proof.jobId,
+      rating: parsed.data.rating,
+      body: parsed.data.review.trim(),
+      sentToGoogle: parsed.data.sentToGoogle,
+      createdAt: stamp,
+    });
+    for (const task of parsed.data.tasks) {
+      const comment = (task.comment ?? "").trim();
+      if (!comment) continue;
+      await db.insert(jobReviewComments).values({
+        id: newId("rvc"),
+        organizationId: proof.organizationId,
+        reviewId,
+        taskId: task.taskId ?? null,
+        taskName: task.name ?? "",
+        comment,
+      });
+    }
+    return c.json({ ok: true });
+  });
+
+  app.post("/api/field/jobs/:id/photos", async (c) => {
+    const db = dbOf(c.env);
+    const org = c.get("organizationId");
+    const jobId = c.req.param("id");
+    if (c.get("role") === "technician") {
+      const techId = await technicianIdForUser(db, org, c.get("userId"));
+      if (!techId || !(await technicianAssigned(db, org, jobId, techId))) return c.json({ error: "Job not found." }, 404);
+    }
+    const form = await c.req.formData();
+    const file = form.get("file");
+    const taskId = String(form.get("taskId") ?? "");
+    const slot = String(form.get("slot") ?? "");
+    if (!(file instanceof File) || !taskId || !["before", "after"].includes(slot)) {
+      return c.json({ error: "Choose a task photo." }, 400);
+    }
+    const task = await db
+      .select()
+      .from(jobTasks)
+      .where(and(eq(jobTasks.id, taskId), eq(jobTasks.jobId, jobId), eq(jobTasks.organizationId, org)))
+      .get();
+    if (!task) return c.json({ error: "Task not found." }, 404);
+    const mime = (file.type || "image/jpeg").split(";")[0];
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const id = newId("media");
+    let storageKey = `${org}/media/${jobId}/${id}.jpg`;
+    let dataUrl: string | null = null;
+    let stored = false;
+    try {
+      if (c.env.UPLOADS) {
+        await c.env.UPLOADS.put(storageKey, bytes, { httpMetadata: { contentType: mime } });
+        stored = true;
+      }
+    } catch {
+      stored = false;
+    }
+    if (!stored) {
+      let binary = "";
+      for (const byte of bytes) binary += String.fromCharCode(byte);
+      dataUrl = `data:${mime};base64,${btoa(binary)}`;
+      storageKey = `inline/${id}`;
+    }
+    await db.insert(media).values({
+      id,
+      organizationId: org,
+      jobId,
+      kind: "image",
+      storageKey,
+      mimeType: mime,
+      bytes: file.size,
+      taskId,
+      slot,
+      dataUrl,
+      createdAt: nowIso(),
+      createdBy: c.get("userId"),
+    });
+    await db
+      .update(jobTasks)
+      .set(slot === "before" ? { beforeMediaId: id, updatedAt: nowIso() } : { afterMediaId: id, updatedAt: nowIso() })
+      .where(eq(jobTasks.id, task.id));
+    return c.json({ media: mapMedia({ id, organizationId: org, jobId, kind: "image", storageKey, mimeType: mime, bytes: file.size, createdAt: nowIso(), createdBy: c.get("userId"), taskId, slot }), job: await hydrateAssignedJob(db, org, jobId) });
+  });
+
+  app.get("/api/field/me", async (c) => {
+    const db = dbOf(c.env);
+    const org = c.get("organizationId");
+    const techId = await technicianIdForUser(db, org, c.get("userId"));
+    const tech = techId
+      ? await db.select().from(technicians).where(and(eq(technicians.id, techId), eq(technicians.organizationId, org))).get()
+      : null;
+    return c.json({ technician: tech ? mapTechnician(tech) : null });
+  });
+}

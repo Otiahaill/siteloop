@@ -2,6 +2,7 @@ import type { CSSProperties } from "react";
 import { formatDate, formatMoney, lineAmountCents } from "../../shared/money";
 import type { Branding, DocumentRecord, DocumentTemplate, Job, Technician } from "../../shared/types";
 import { DOCUMENT_TYPE_LABEL } from "../../shared/types";
+import { apiUrl } from "../lib/api-base";
 import { buildDocPalette } from "../lib/logo-colors";
 import { BrandLogo } from "./Marks";
 
@@ -176,7 +177,7 @@ function SignOffBlock({
         <div className="formal-sign-box">
           <div className="doc-kicker">Prepared By / Authorised Signatory</div>
           {branding.signatureUrl ? (
-            <img className="sign-img" src={branding.signatureUrl} alt="Signature" />
+            <img className="sign-img" src={apiUrl(branding.signatureUrl)} alt="Signature" />
           ) : (
             <div className="sign-space" />
           )}
@@ -194,7 +195,7 @@ function SignOffBlock({
             </div>
             <div className="stamp-box">
               {branding.stampUrl ? (
-                <img className="stamp-img" src={branding.stampUrl} alt="Stamp" />
+                <img className="stamp-img" src={apiUrl(branding.stampUrl)} alt="Stamp" />
               ) : (
                 <span>{branding.companyName}</span>
               )}
@@ -209,7 +210,7 @@ function SignOffBlock({
     <div className="doc-foot">
       <div>
         {branding.signatureUrl ? (
-          <img className="sign-img" src={branding.signatureUrl} alt="Signature" />
+          <img className="sign-img" src={apiUrl(branding.signatureUrl)} alt="Signature" />
         ) : (
           <div className="sign-space" />
         )}
@@ -221,7 +222,7 @@ function SignOffBlock({
       {!hideStamp ? (
         <div className="stamp-box">
           {branding.stampUrl ? (
-            <img className="stamp-img" src={branding.stampUrl} alt="Stamp" />
+            <img className="stamp-img" src={apiUrl(branding.stampUrl)} alt="Stamp" />
           ) : (
             <span>{branding.companyName}</span>
           )}
@@ -719,7 +720,7 @@ export function DocumentPreview({ document, branding, job, technicians = [] }: P
               {!blankLetter ? (
                 <div className="stamp-box tpl-d-stamp">
                   {branding.stampUrl ? (
-                    <img className="stamp-img" src={branding.stampUrl} alt="Stamp" />
+                    <img className="stamp-img" src={apiUrl(branding.stampUrl)} alt="Stamp" />
                   ) : (
                     <span>{branding.companyName}</span>
                   )}

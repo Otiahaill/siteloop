@@ -69,9 +69,12 @@ export function AuthPage() {
         <h1>{mode === "signin" ? "Sign in" : "Create workspace"}</h1>
         <p className="muted">
           {mode === "signin"
-            ? "Open your contractor workspace, jobs and branded documents."
-            : "Sign up creates a brand-new isolated tenant. Nothing is shared with other companies."}
+            ? "Owners, managers and technicians sign in here. Technicians land in the field workspace."
+            : "Sign up is free. No card is required. You become the owner of a new workspace."}
         </p>
+        {mode === "signin" ? (
+          <p className="access-note">Invited? Open the one-time link first, set a password, then sign in here with the same email or phone.</p>
+        ) : null}
         <form className="stack" onSubmit={onSubmit}>
           {mode === "signup" ? (
             <>
@@ -86,8 +89,8 @@ export function AuthPage() {
             </>
           ) : null}
           <label className="field">
-            <span>Email</span>
-            <input name="email" type="email" required defaultValue={mode === "signin" ? "demo@hemprod.co.ke" : ""} />
+            <span>{mode === "signin" ? "Email or phone" : "Email"}</span>
+            <input name="email" type={mode === "signin" ? "text" : "email"} required defaultValue={mode === "signin" ? "demo@hemprod.co.ke" : ""} />
           </label>
           <label className="field">
             <span>Password</span>

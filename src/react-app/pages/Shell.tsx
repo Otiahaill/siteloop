@@ -1,5 +1,5 @@
-import { useEffect } from "react";
-import { NavLink, Outlet, useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   Briefcase,
   Building2,
@@ -7,7 +7,7 @@ import {
   LayoutDashboard,
   MoreHorizontal,
   Palette,
-  Users,
+  UserPlus,
   Wrench,
 } from "lucide-react";
 import { post } from "../api";
@@ -23,15 +23,21 @@ const desktopLinks = [
   { to: "/documents", label: "Documents", icon: FileText },
   { to: "/clients", label: "Clients", icon: Building2 },
   { to: "/crew", label: "Technicians", icon: Wrench },
+  { to: "/team", label: "Team", icon: UserPlus },
   { to: "/brand", label: "Brand Studio", icon: Palette },
 ];
 
+const DETAIL = [/^\/jobs\/[^/]+/, /^\/clients\/[^/]+/, /^\/documents\//, /^\/brand$/];
+
 export function Shell() {
-  const { user, branding, workspaces, organizationId, refresh, signOut } = useSession();
+  const { user, branding, workspaces, organizationId, refresh, signOut, role } = useSession();
+  const links = desktopLinks.filter((link) => role === "owner" || link.to !== "/brand");
   const { resolved, toggle } = useTheme();
   const navigate = useNavigate();
+  const location = useLocation();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const showBack = DETAIL.some((pattern) => pattern.test(location.pathname));
 
-  // Hardware/browser back is translated into in-app navigation by the native shell.
   useEffect(() => {
     const onNavigate = (event: Event) => {
       const to = (event as CustomEvent<string>).detail;
@@ -41,8 +47,12 @@ export function Shell() {
     return () => window.removeEventListener("siteloop:navigate", onNavigate);
   }, [navigate]);
 
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [location.pathname]);
+
   return (
-    <div className="app-shell">
+    <div className={`app-shell${menuOpen ? " menu-open" : ""}`}>
       <aside className="sidebar">
         <div className="brand-lockup">
           <AppBrandMark logoUrl={branding?.logoUrl} size={36} surface="dark" />
@@ -52,7 +62,7 @@ export function Shell() {
           </div>
         </div>
         <nav className="nav-list">
-          {desktopLinks.map((link) => (
+          {links.map((link) => (
             <NavLink
               key={link.to}
               to={link.to}
@@ -91,7 +101,7 @@ export function Shell() {
             <div className="avatar">{initials(user?.name || "SL")}</div>
             <div>
               <strong>{user?.name}</strong>
-              <small>Field Engineer</small>
+              <small>{role === "manager" ? "Manager" : "Owner"}</small>
             </div>
           </div>
           <button
@@ -105,8 +115,12 @@ export function Shell() {
           </button>
         </div>
       </aside>
+      {menuOpen ? <button className="menu-scrim" type="button" aria-label="Close menu" onClick={() => setMenuOpen(false)} /> : null}
       <main className="main">
         <div className="mobile-header">
+          <button className="btn menu" type="button" aria-label="Menu" onClick={() => setMenuOpen(true)}>
+            ☰
+          </button>
           <div className="brand-lockup">
             <AppBrandMark logoUrl={branding?.logoUrl} size={34} surface="dark" />
             <div>
@@ -118,10 +132,19 @@ export function Shell() {
             {resolved === "dark" ? "Light" : "Dark"}
           </button>
         </div>
+        {showBack ? (
+          <button className="btn back" type="button" onClick={() => navigate(-1)}>
+            ‹ Back
+          </button>
+        ) : null}
         <SyncStatusPill />
         <Outlet />
       </main>
       <nav className="bottom-nav">
+        <NavLink to="/" end className={({ isActive }) => (isActive ? "active" : "")}>
+          <LayoutDashboard size={18} />
+          Home
+        </NavLink>
         <NavLink to="/jobs" data-tour="nav-jobs" className={({ isActive }) => (isActive ? "active" : "")}>
           <Briefcase size={18} />
           Jobs
@@ -133,10 +156,6 @@ export function Shell() {
         <NavLink to="/clients" className={({ isActive }) => (isActive ? "active" : "")}>
           <Building2 size={18} />
           Clients
-        </NavLink>
-        <NavLink to="/crew" className={({ isActive }) => (isActive ? "active" : "")}>
-          <Users size={18} />
-          Crew
         </NavLink>
         <NavLink to="/more" data-tour="nav-more" className={({ isActive }) => (isActive ? "active" : "")}>
           <MoreHorizontal size={18} />

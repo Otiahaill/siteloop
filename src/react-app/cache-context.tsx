@@ -40,7 +40,7 @@ type CacheContextValue = {
 const CacheContext = createContext<CacheContextValue | null>(null);
 
 export function CacheProvider({ children }: { children: ReactNode }) {
-  const { user, organizationId, branding } = useSession();
+  const { user, organizationId, branding, role } = useSession();
   const [cache, setCache] = useState<OrgCache>(() => emptyCache());
   const [offline, setOffline] = useState(false);
   const orgRef = useRef<string | null>(null);
@@ -58,6 +58,7 @@ export function CacheProvider({ children }: { children: ReactNode }) {
   const prefetch = useCallback(async () => {
     const orgId = organizationId;
     if (!orgId || !user) return;
+    if (role === "technician") return;
     const results = await Promise.allSettled([
       get<DashboardPayload>("/api/dashboard"),
       get<Job[]>("/api/jobs"),
@@ -86,7 +87,7 @@ export function CacheProvider({ children }: { children: ReactNode }) {
       if (results[5].status === "fulfilled" && !sameJson(current.branding, results[5].value)) next.branding = results[5].value;
       return next;
     });
-  }, [commit, organizationId, user]);
+  }, [commit, organizationId, user, role]);
 
   useEffect(() => {
     if (!user || !organizationId) {

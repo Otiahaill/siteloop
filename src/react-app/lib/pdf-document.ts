@@ -13,6 +13,7 @@ import jsPDF, { type TextOptionsLight } from "jspdf";
 import { formatDate, formatMoney, lineAmountCents } from "../../shared/money";
 import { DOCUMENT_TYPE_LABEL } from "../../shared/types";
 import type { Branding, DocumentRecord, DocumentTemplate, Job, Technician } from "../../shared/types";
+import { apiUrl } from "./api-base";
 import { buildDocPalette, type DocPalette } from "./logo-colors";
 
 function rgb(hex: string): [number, number, number] {
@@ -23,7 +24,7 @@ function rgb(hex: string): [number, number, number] {
 async function fetchImage(url?: string | null): Promise<string | null> {
   if (!url) return null;
   try {
-    const res = await fetch(url, { credentials: "include" });
+    const res = await fetch(apiUrl(url), { credentials: "include" });
     if (!res.ok) return null;
     const blob = await res.blob();
     if (!blob.type.startsWith("image/")) return null;

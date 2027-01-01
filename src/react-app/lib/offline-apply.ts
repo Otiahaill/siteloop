@@ -149,6 +149,8 @@ export function applyMutation(cache: OrgCache, item: OutboxItem): { cache: OrgCa
         rateUnit: (body.rateUnit as Technician["rateUnit"]) ?? "daily",
         availability: (body.availability as Technician["availability"]) ?? "available",
         notes: str(body.notes),
+        email: str(body.email),
+        userId: null,
         createdAt: now,
         updatedAt: now,
       } as Technician);

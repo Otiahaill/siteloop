@@ -13,14 +13,19 @@ import { CrewPage } from "./pages/CrewPage";
 import { BrandStudioPage } from "./pages/BrandStudioPage";
 import { MorePage } from "./pages/MorePage";
 import { OnboardingPage } from "./pages/OnboardingPage";
+import { TeamPage } from "./pages/TeamPage";
+import { JoinPage } from "./pages/JoinPage";
+import { ClientReportPage } from "./pages/ClientReportPage";
+import { TechnicianApp } from "./pages/TechnicianApp";
 import { CacheProvider } from "./cache-context";
 import { useAppIdentity } from "./app-identity";
 
 function Gate() {
-  const { loading, user, onboardingCompleted, branding } = useSession();
+  const { loading, user, onboardingCompleted, branding, role } = useSession();
   useAppIdentity(branding, Boolean(user));
   if (loading) return <div className="auth-screen muted">Loading Site Loop…</div>;
   if (!user) return <AuthPage />;
+  if (role === "technician") return <TechnicianApp />;
   if (!onboardingCompleted) return <OnboardingPage />;
   return (
     <Routes>
@@ -34,7 +39,8 @@ function Gate() {
         <Route path="/clients" element={<ClientsPage />} />
         <Route path="/clients/:id" element={<ClientDetailPage />} />
         <Route path="/crew" element={<CrewPage />} />
-        <Route path="/brand" element={<BrandStudioPage />} />
+        <Route path="/team" element={<TeamPage />} />
+        <Route path="/brand" element={role === "owner" ? <BrandStudioPage /> : <Navigate to="/" replace />} />
         <Route path="/more" element={<MorePage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
@@ -46,7 +52,11 @@ export function App() {
   return (
     <SessionProvider>
       <CacheProvider>
-        <Gate />
+        <Routes>
+          <Route path="/join/:token" element={<JoinPage />} />
+          <Route path="/r/:token" element={<ClientReportPage />} />
+          <Route path="*" element={<Gate />} />
+        </Routes>
       </CacheProvider>
     </SessionProvider>
   );

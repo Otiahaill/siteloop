@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { amountInWords, computeTotals } from "../shared/money";
 import type { LineItem } from "../shared/types";
@@ -7,7 +7,12 @@ import {
   clients,
   documents,
   jobAssignments,
+  jobProofs,
+  jobReviewComments,
+  jobReviews,
+  jobTasks,
   jobs,
+  media,
   memberships,
   organizations,
   sequences,
@@ -19,6 +24,9 @@ export const DEMO_EMAIL = "demo@hemprod.co.ke";
 export const DEMO_PASSWORD = "HemprodDemo!";
 export const DEMO_ORG_ID = "org_hemprod";
 export const DEMO_USER_ID = "usr_john_mains";
+export const DEMO_MANAGER_EMAIL = "manager@hemprod.co.ke";
+export const DEMO_TECH_EMAIL = "david@hemprod.co.ke";
+export const DEMO_REPORT_TOKEN = "hemprod-gate-report-demo";
 const DEMO_HASH =
   "pbkdf2$100000$c2l0ZWxlZGdlci1oZW1wcm9kLWRlbW8tc2FsdA==$nQuProV57njQpAefUoPr9ar/VQHslni3jAeVS7DlE/s=";
 
@@ -54,6 +62,7 @@ export async function ensureHemprodSeed(db: Db): Promise<void> {
     if (!existing.onboardingCompleted) {
       await db.update(organizations).set({ onboardingCompleted: true }).where(eq(organizations.id, DEMO_ORG_ID));
     }
+    await ensureHemprodTeam(db);
     return;
   }
 
@@ -65,12 +74,16 @@ export async function ensureHemprodSeed(db: Db): Promise<void> {
     name: "Hemprod Enterprises",
     slug: "hemprod",
     onboardingCompleted: true,
+    plan: "team",
+    seatLimit: 8,
+    extraSeats: 0,
     createdAt: now,
   });
 
   await db.insert(users).values({
     id: DEMO_USER_ID,
     email: DEMO_EMAIL,
+    phone: "+254 700 111 222",
     name: "John Mains",
     passwordHash: DEMO_HASH,
     createdAt: now,
@@ -103,6 +116,7 @@ export async function ensureHemprodSeed(db: Db): Promise<void> {
     primaryColor: "#141619",
     accentColor: "#D97706",
     defaultTemplate: "A",
+    googleReviewUrl: "https://search.google.com/local/writereview?placeid=hemprod-demo",
   });
 
   await db.insert(clients).values([
@@ -158,6 +172,8 @@ export async function ensureHemprodSeed(db: Db): Promise<void> {
       rateUnit: "daily",
       availability: "on_site",
       notes: "Structural and pipe welding. Coded 6G.",
+      email: "david@hemprod.co.ke",
+      userId: "usr_david_kiprono",
       createdAt: now,
       updatedAt: now,
     },
@@ -171,6 +187,8 @@ export async function ensureHemprodSeed(db: Db): Promise<void> {
       rateUnit: "daily",
       availability: "on_site",
       notes: "LV/MV terminations and distribution boards.",
+      email: "michael@hemprod.co.ke",
+      userId: "usr_michael_otieno",
       createdAt: now,
       updatedAt: now,
     },
@@ -184,6 +202,8 @@ export async function ensureHemprodSeed(db: Db): Promise<void> {
       rateUnit: "daily",
       availability: "available",
       notes: "Workshop fabrication and site fitting.",
+      email: "james@hemprod.co.ke",
+      userId: "usr_james_mwangi",
       createdAt: now,
       updatedAt: now,
     },
@@ -197,6 +217,8 @@ export async function ensureHemprodSeed(db: Db): Promise<void> {
       rateUnit: "daily",
       availability: "off_duty",
       notes: "Process water and medical gas support.",
+      email: "",
+      userId: null,
       createdAt: now,
       updatedAt: now,
     },
@@ -447,4 +469,304 @@ export async function ensureHemprodSeed(db: Db): Promise<void> {
     { organizationId: DEMO_ORG_ID, kind: "job_card", nextNumber: 43 },
     { organizationId: DEMO_ORG_ID, kind: "certificate", nextNumber: 13 },
   ]);
+
+  await ensureHemprodTeam(db);
+}
+
+async function insertIgnoreUser(
+  db: Db,
+  row: { id: string; email: string; phone: string; name: string; createdAt: string },
+) {
+  const existing = await db.select().from(users).where(eq(users.id, row.id)).get();
+  if (existing) return;
+  const emailTaken = await db.select().from(users).where(eq(users.email, row.email)).get();
+  if (emailTaken) return;
+  await db.insert(users).values({ ...row, passwordHash: DEMO_HASH });
+}
+
+export async function ensureHemprodTeam(db: Db): Promise<void> {
+  const org = await db.select().from(organizations).where(eq(organizations.id, DEMO_ORG_ID)).get();
+  if (!org) return;
+  await db
+    .update(organizations)
+    .set({ plan: "team", seatLimit: Math.max(org.seatLimit ?? 5, 8), onboardingCompleted: true })
+    .where(eq(organizations.id, DEMO_ORG_ID));
+
+  const brand = await db.select().from(branding).where(eq(branding.organizationId, DEMO_ORG_ID)).get();
+  if (brand && !brand.googleReviewUrl) {
+    await db
+      .update(branding)
+      .set({ googleReviewUrl: "https://search.google.com/local/writereview?placeid=hemprod-demo" })
+      .where(eq(branding.organizationId, DEMO_ORG_ID));
+  }
+
+  const now = "2026-12-20T08:00:00.000Z";
+  await insertIgnoreUser(db, {
+    id: "usr_grace_wambui",
+    email: DEMO_MANAGER_EMAIL,
+    phone: "+254 722 100 200",
+    name: "Grace Wambui",
+    createdAt: now,
+  });
+  await insertIgnoreUser(db, {
+    id: "usr_david_kiprono",
+    email: DEMO_TECH_EMAIL,
+    phone: "+254 711 200 341",
+    name: "David Kiprono",
+    createdAt: now,
+  });
+  await insertIgnoreUser(db, {
+    id: "usr_michael_otieno",
+    email: "michael@hemprod.co.ke",
+    phone: "+254 722 881 450",
+    name: "Michael Otieno",
+    createdAt: now,
+  });
+  await insertIgnoreUser(db, {
+    id: "usr_james_mwangi",
+    email: "james@hemprod.co.ke",
+    phone: "+254 720 554 219",
+    name: "James Mwangi",
+    createdAt: now,
+  });
+
+  const memberSeeds = [
+    { id: "mem_hemprod_grace", userId: "usr_grace_wambui", role: "manager", technicianId: null as string | null },
+    { id: "mem_hemprod_david", userId: "usr_david_kiprono", role: "technician", technicianId: "tec_david" },
+    { id: "mem_hemprod_michael", userId: "usr_michael_otieno", role: "technician", technicianId: "tec_michael" },
+    { id: "mem_hemprod_james", userId: "usr_james_mwangi", role: "technician", technicianId: "tec_james" },
+  ];
+  for (const member of memberSeeds) {
+    const existing = await db.select().from(memberships).where(eq(memberships.id, member.id)).get();
+    if (!existing) {
+      await db.insert(memberships).values({
+        id: member.id,
+        organizationId: DEMO_ORG_ID,
+        userId: member.userId,
+        role: member.role,
+        technicianId: member.technicianId,
+        createdAt: now,
+      });
+    }
+  }
+
+  const techLinks = [
+    { id: "tec_david", userId: "usr_david_kiprono", email: DEMO_TECH_EMAIL },
+    { id: "tec_michael", userId: "usr_michael_otieno", email: "michael@hemprod.co.ke" },
+    { id: "tec_james", userId: "usr_james_mwangi", email: "james@hemprod.co.ke" },
+  ];
+  for (const link of techLinks) {
+    await db
+      .update(technicians)
+      .set({ userId: link.userId, email: link.email })
+      .where(eq(technicians.id, link.id));
+  }
+
+  const client = await db.select().from(clients).where(eq(clients.id, "cli_greenview")).get();
+  if (!client) {
+    await db.insert(clients).values({
+      id: "cli_greenview",
+      organizationId: DEMO_ORG_ID,
+      companyName: "Greenview Residence",
+      contactPerson: "Hannah Njeri",
+      phone: "+254 733 808 120",
+      email: "hannah@greenview.example",
+      address: "Lavington, Nairobi",
+      kraPin: "",
+      notes: "Residential gate and perimeter works.",
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+
+  const gateJob = await db.select().from(jobs).where(eq(jobs.id, "job_047")).get();
+  if (!gateJob) {
+    await db.insert(jobs).values({
+      id: "job_047",
+      organizationId: DEMO_ORG_ID,
+      code: "JOB-047",
+      title: "Gate repair",
+      clientId: "cli_greenview",
+      status: "completed",
+      siteAddress: "Lavington, Nairobi",
+      siteNotes: "Resident will open the side gate for access.",
+      summary: "Repair the entrance gate hinges, reinforce the frame and confirm smooth operation.",
+      priority: "normal",
+      createdAt: "2026-12-28T08:00:00.000Z",
+      updatedAt: "2026-12-31T16:00:00.000Z",
+    });
+  }
+
+  const assignment = await db.select().from(jobAssignments).where(eq(jobAssignments.id, "asg_047_david")).get();
+  if (!assignment) {
+    await db.insert(jobAssignments).values({
+      id: "asg_047_david",
+      organizationId: DEMO_ORG_ID,
+      jobId: "job_047",
+      technicianId: "tec_david",
+      createdAt: now,
+    });
+  }
+
+  const openJob = await db.select().from(jobs).where(eq(jobs.id, "job_052")).get();
+  if (!openJob) {
+    await db.insert(jobs).values({
+      id: "job_052",
+      organizationId: DEMO_ORG_ID,
+      code: "JOB-052",
+      title: "AC unit servicing",
+      clientId: "cli_savannah",
+      status: "in_progress",
+      siteAddress: "Westlands, Nairobi",
+      siteNotes: "Access via the plant room. Notify facilities on arrival.",
+      summary: "Service the office AC units, clean filters and confirm cooling.",
+      priority: "normal",
+      createdAt: "2026-12-30T08:00:00.000Z",
+      updatedAt: "2026-12-31T08:00:00.000Z",
+    });
+    await db.insert(jobAssignments).values({
+      id: "asg_052_david",
+      organizationId: DEMO_ORG_ID,
+      jobId: "job_052",
+      technicianId: "tec_david",
+      createdAt: now,
+    });
+    await db.insert(jobTasks).values([
+      {
+        id: "tsk_052_1",
+        organizationId: DEMO_ORG_ID,
+        jobId: "job_052",
+        name: "Inspect filters and coils",
+        done: false,
+        workDone: "[]",
+        notes: "",
+        sortOrder: 0,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: "tsk_052_2",
+        organizationId: DEMO_ORG_ID,
+        jobId: "job_052",
+        name: "Service outdoor units",
+        done: false,
+        workDone: "[]",
+        notes: "",
+        sortOrder: 1,
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]);
+    await db.insert(jobProofs).values({
+      jobId: "job_052",
+      organizationId: DEMO_ORG_ID,
+      status: "draft",
+      workNotes: "",
+      safetyAreaSafe: false,
+      safetyToolsAccounted: false,
+      updatedAt: now,
+    });
+  }
+
+  const before = await db.select().from(media).where(eq(media.id, "media_047_before")).get();
+  if (!before) {
+    await db.insert(media).values([
+      {
+        id: "media_047_before",
+        organizationId: DEMO_ORG_ID,
+        jobId: "job_047",
+        kind: "image",
+        storageKey: "demo/gate-before.jpg",
+        mimeType: "image/jpeg",
+        bytes: 44754,
+        taskId: "tsk_047_1",
+        slot: "before",
+        createdAt: "2026-12-31T09:00:00.000Z",
+        createdBy: "usr_david_kiprono",
+      },
+      {
+        id: "media_047_after",
+        organizationId: DEMO_ORG_ID,
+        jobId: "job_047",
+        kind: "image",
+        storageKey: "demo/gate-after.jpg",
+        mimeType: "image/jpeg",
+        bytes: 38757,
+        taskId: "tsk_047_1",
+        slot: "after",
+        createdAt: "2026-12-31T15:00:00.000Z",
+        createdBy: "usr_david_kiprono",
+      },
+    ]);
+  }
+
+  const task = await db.select().from(jobTasks).where(eq(jobTasks.id, "tsk_047_1")).get();
+  if (!task) {
+    await db.insert(jobTasks).values({
+      id: "tsk_047_1",
+      organizationId: DEMO_ORG_ID,
+      jobId: "job_047",
+      name: "Gate repair and reinforcement",
+      done: true,
+      workDone: JSON.stringify(["Repaired damaged hinges", "Reinforced the gate frame", "Tested operation"]),
+      notes: "",
+      sortOrder: 0,
+      beforeMediaId: "media_047_before",
+      afterMediaId: "media_047_after",
+      createdAt: "2026-12-31T09:00:00.000Z",
+      updatedAt: "2026-12-31T15:30:00.000Z",
+    });
+  }
+
+  const proof = await db.select().from(jobProofs).where(eq(jobProofs.jobId, "job_047")).get();
+  if (!proof) {
+    await db.insert(jobProofs).values({
+      jobId: "job_047",
+      organizationId: DEMO_ORG_ID,
+      status: "approved",
+      workNotes: "Hinges replaced, frame reinforced, gate tested and left operating smoothly.",
+      safetyAreaSafe: true,
+      safetyToolsAccounted: true,
+      submittedAt: "2026-12-31T15:40:00.000Z",
+      submittedBy: "usr_david_kiprono",
+      approvedAt: "2026-12-31T16:00:00.000Z",
+      approvedBy: "usr_grace_wambui",
+      completedOn: "2026-12-31",
+      reportToken: DEMO_REPORT_TOKEN,
+      updatedAt: "2026-12-31T16:00:00.000Z",
+    });
+  }
+
+  const review = await db.select().from(jobReviews).where(eq(jobReviews.id, "rev_047")).get();
+  if (!review) {
+    await db.insert(jobReviews).values({
+      id: "rev_047",
+      organizationId: DEMO_ORG_ID,
+      jobId: "job_047",
+      rating: 5,
+      body: "The gate opens smoothly now and the crew left the entrance tidy. Thank you.",
+      sentToGoogle: true,
+      createdAt: "2026-12-31T18:10:00.000Z",
+    });
+    await db.insert(jobReviewComments).values({
+      id: "rvc_047_1",
+      organizationId: DEMO_ORG_ID,
+      reviewId: "rev_047",
+      taskId: "tsk_047_1",
+      taskName: "Gate repair and reinforcement",
+      comment: "Hinges look solid and the gate no longer scrapes.",
+    });
+  }
+
+  const seq = await db
+    .select()
+    .from(sequences)
+    .where(and(eq(sequences.organizationId, DEMO_ORG_ID), eq(sequences.kind, "job")))
+    .get();
+  if (seq && seq.nextNumber < 53) {
+    await db
+      .update(sequences)
+      .set({ nextNumber: 53 })
+      .where(and(eq(sequences.organizationId, DEMO_ORG_ID), eq(sequences.kind, "job")));
+  }
 }

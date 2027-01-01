@@ -5,9 +5,11 @@ import { useCache } from "../cache-context";
 import { DASHBOARD_TOUR_STEPS, SpotlightTour } from "../components/SpotlightTour";
 import { DocBadge, JobBadge } from "../components/ui";
 import { consumeProductTourRequest, peekProductTourRequest } from "../tour";
+import { useSession } from "../session";
 
 export function DashboardPage() {
   const { cache, revalidateDashboard } = useCache();
+  const { role } = useSession();
   const data = cache.dashboard;
   const [tourOpen, setTourOpen] = useState(() => peekProductTourRequest());
   const navigate = useNavigate();
@@ -80,15 +82,31 @@ export function DashboardPage() {
           <button className="btn" type="button" onClick={() => navigate("/clients?new=1")}>
             New client
           </button>
-          <button className="btn" type="button" data-tour="brand-studio" onClick={() => navigate("/brand")}>
-            Brand Studio
-          </button>
+          {role === "owner" ? (
+            <button className="btn" type="button" data-tour="brand-studio" onClick={() => navigate("/brand")}>
+              Brand Studio
+            </button>
+          ) : null}
         </div>
       </div>
       <div className="grid-2">
         <div className="card">
           <h3>RECENT JOBS</h3>
-          <table className="table">
+          <div className="mobile-record-list">
+            {data.recentJobs.map((job) => (
+              <button key={job.id} className="record-card" type="button" onClick={() => navigate(`/jobs/${job.id}`)}>
+                <div className="record-body">
+                  <div className="record-top">
+                    <span className="mono">{job.code}</span>
+                    <JobBadge status={job.status} />
+                  </div>
+                  <strong className="record-title">{job.title}</strong>
+                </div>
+                <span className="chevron" aria-hidden="true">›</span>
+              </button>
+            ))}
+          </div>
+          <table className="table desktop-table">
             <tbody>
               {data.recentJobs.map((job) => (
                 <tr key={job.id} onClick={() => navigate(`/jobs/${job.id}`)}>
@@ -104,7 +122,21 @@ export function DashboardPage() {
         </div>
         <div className="card">
           <h3>RECENT DOCUMENTS</h3>
-          <table className="table">
+          <div className="mobile-record-list">
+            {data.recentDocuments.map((doc) => (
+              <button key={doc.id} className="record-card" type="button" onClick={() => navigate(`/documents/${doc.id}`)}>
+                <div className="record-body">
+                  <div className="record-top">
+                    <span className="mono">{doc.number}</span>
+                    <DocBadge status={doc.status} />
+                  </div>
+                  <strong className="record-title">{doc.title}</strong>
+                </div>
+                <span className="chevron" aria-hidden="true">›</span>
+              </button>
+            ))}
+          </div>
+          <table className="table desktop-table">
             <tbody>
               {data.recentDocuments.map((doc) => (
                 <tr key={doc.id} onClick={() => navigate(`/documents/${doc.id}`)}>

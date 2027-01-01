@@ -8,6 +8,9 @@ export type LetterheadMode = "letter" | "blank";
 export type Availability = "available" | "on_site" | "off_duty";
 export type RateUnit = "daily" | "job";
 export type ThemePreference = "light" | "dark" | "system";
+export type MemberRole = "owner" | "manager" | "technician";
+export type ProofStatus = "draft" | "submitted" | "approved";
+export type InviteRole = "manager" | "technician";
 
 export type LineItem = {
   id: string;
@@ -21,6 +24,7 @@ export type SessionUser = {
   id: string;
   email: string;
   name: string;
+  phone: string;
 };
 
 export type Workspace = {
@@ -29,6 +33,15 @@ export type Workspace = {
   slug: string;
   role: string;
   onboardingCompleted: boolean;
+};
+
+export type SeatUsage = {
+  plan: string;
+  seatLimit: number;
+  extraSeats: number;
+  seatsTotal: number;
+  seatsUsed: number;
+  pendingInvites: number;
 };
 
 export type Branding = {
@@ -53,6 +66,7 @@ export type Branding = {
   primaryColor: string;
   accentColor: string;
   defaultTemplate: DocumentTemplate;
+  googleReviewUrl: string;
 };
 
 export type Client = {
@@ -79,8 +93,85 @@ export type Technician = {
   rateUnit: RateUnit;
   availability: Availability;
   notes: string;
+  email: string;
+  userId: string | null;
   createdAt: string;
   updatedAt: string;
+};
+
+export type JobTask = {
+  id: string;
+  organizationId: string;
+  jobId: string;
+  name: string;
+  done: boolean;
+  workDone: string[];
+  notes: string;
+  sortOrder: number;
+  beforeMediaId: string | null;
+  afterMediaId: string | null;
+  beforeUrl: string | null;
+  afterUrl: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type JobProof = {
+  jobId: string;
+  organizationId: string;
+  status: ProofStatus;
+  workNotes: string;
+  safetyAreaSafe: boolean;
+  safetyToolsAccounted: boolean;
+  submittedAt: string | null;
+  submittedBy: string | null;
+  approvedAt: string | null;
+  approvedBy: string | null;
+  completedOn: string | null;
+  reportToken: string | null;
+  reportUrl: string | null;
+  updatedAt: string;
+};
+
+export type JobReviewComment = {
+  id: string;
+  taskId: string | null;
+  taskName: string;
+  comment: string;
+};
+
+export type JobReview = {
+  id: string;
+  organizationId: string;
+  jobId: string;
+  rating: number;
+  body: string;
+  sentToGoogle: boolean;
+  createdAt: string;
+  comments: JobReviewComment[];
+};
+
+export type TeamMember = {
+  id: string;
+  userId: string;
+  name: string;
+  email: string;
+  phone: string;
+  role: MemberRole;
+  technicianId: string | null;
+  createdAt: string;
+};
+
+export type TeamInvite = {
+  id: string;
+  role: InviteRole;
+  name: string;
+  phone: string;
+  email: string;
+  trade: string;
+  expiresAt: string;
+  createdAt: string;
+  inviteUrl?: string;
 };
 
 export type Job = {
@@ -99,6 +190,9 @@ export type Job = {
   client?: Client | null;
   technicians?: Technician[];
   documents?: DocumentRecord[];
+  tasks?: JobTask[];
+  proof?: JobProof | null;
+  reviews?: JobReview[];
 };
 
 export type DocumentRecord = {
@@ -183,6 +277,18 @@ export const AVAILABILITY_LABEL: Record<Availability, string> = {
   available: "Available",
   on_site: "On Site",
   off_duty: "Off Duty",
+};
+
+export const ROLE_LABEL: Record<MemberRole, string> = {
+  owner: "Owner",
+  manager: "Manager",
+  technician: "Technician",
+};
+
+export const PROOF_STATUS_LABEL: Record<ProofStatus, string> = {
+  draft: "In progress",
+  submitted: "Awaiting approval",
+  approved: "Approved",
 };
 
 export const TEMPLATE_LABEL: Record<DocumentTemplate, string> = {
