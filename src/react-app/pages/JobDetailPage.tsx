@@ -8,7 +8,6 @@ import { useCache } from "../cache-context";
 import { DocumentPreview } from "../components/DocumentPreview";
 import { JobBadge, initials } from "../components/ui";
 import { PdfToast } from "../components/PdfToast";
-import { EvidenceSection } from "../components/EvidenceSection";
 import { JobProofPanel } from "../components/JobProofPanel";
 import { savePdf } from "../lib/pdf-actions";
 import { useSession } from "../session";
@@ -21,6 +20,7 @@ export function JobDetailPage() {
   const job = (id && (cache.jobsById[id] || cache.jobs?.find((item) => item.id === id))) || null;
   const roster = cache.technicians ?? [];
   const [pdfNote, setPdfNote] = useState<string | null>(null);
+  const [tab, setTab] = useState<"job" | "proof" | "billing">("job");
 
   useEffect(() => {
     if (!id) return;
@@ -68,11 +68,38 @@ export function JobDetailPage() {
         </div>
       </div>
 
-      <JobProofPanel job={job} onChange={upsertJob} />
+      <div className="status-pills" role="tablist" aria-label="Job status">
+        {(["lead", "quoted", "in_progress", "completed", "paid"] as const).map((status) => (
+          <button
+            key={status}
+            className={`btn${job.status === status ? " on" : ""}`}
+            type="button"
+            onClick={() => {
+              upsertJob({ ...job, status });
+              void patch<Job>(`/api/jobs/${job.id}`, { status }).then(upsertJob);
+            }}
+          >
+            {status === "in_progress" ? "In Progress" : status[0].toUpperCase() + status.slice(1)}
+          </button>
+        ))}
+      </div>
+      <div className="job-tabs" role="tablist" aria-label="Job sections">
+        {([
+          ["job", "Job"],
+          ["proof", "Proof"],
+          ["billing", "Billing"],
+        ] as const).map(([id, label]) => (
+          <button key={id} className={tab === id ? "on" : ""} type="button" onClick={() => setTab(id)}>
+            {label}
+          </button>
+        ))}
+      </div>
 
-      <EvidenceSection jobId={job.id} />
+      <div className={tab === "proof" ? "stack" : "stack mobile-hide-pane"}>
+        <JobProofPanel job={job} onChange={upsertJob} />
+      </div>
 
-      <div className="grid-2">
+      <div className={`grid-2${tab === "job" ? "" : " mobile-hide-pane"}`}>
         <div className="stack">
           <section className="card">
             <h3>CLIENT DETAILS</h3>
@@ -152,9 +179,12 @@ export function JobDetailPage() {
             ))}
           </section>
         </div>
-        <div className="stack">
+        <div className="stack desktop-only">
           <PreviewPane invoice={invoice} branding={branding} job={job} onPdfDone={(msg) => setPdfNote(msg)} />
         </div>
+      </div>
+      <div className={tab === "billing" ? "stack job-billing-mobile" : "stack job-billing-mobile mobile-hide-pane"}>
+        <PreviewPane invoice={invoice} branding={branding} job={job} onPdfDone={(msg) => setPdfNote(msg)} />
       </div>
       <button
         className="btn btn-primary mobile-generate"

@@ -62,7 +62,8 @@ export function JoinPage() {
         <h1>Join {invite?.organizationName || "the workspace"}</h1>
         {invite ? (
           <p className="muted">
-            {invite.name}, you have been invited as a {invite.role}. Set a password to open your workspace.
+            {invite.name}, you have been invited as a {invite.role}. Set a password now. After that, sign in on the main Site Loop page with this email or phone.
+            {invite.role === "technician" ? " You will open the technician workspace." : " You will open the manager workspace."}
           </p>
         ) : (
           <p className="muted">{error || "Checking this invite…"}</p>

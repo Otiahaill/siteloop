@@ -1,4 +1,5 @@
 import { networkApi } from "../api";
+import { apiUrl } from "./api-base";
 
 export interface MediaRecord {
   id: string;
@@ -27,7 +28,7 @@ export interface NoteRecord {
 }
 
 export const mediaUrl = (id: string, variant?: "thumb") =>
-  `/api/media/${id}${variant === "thumb" ? "?variant=thumb" : ""}`;
+  apiUrl(`/api/media/${id}${variant === "thumb" ? "?variant=thumb" : ""}`);
 
 export async function fetchMedia(jobId: string): Promise<MediaRecord[]> {
   const rows = await networkApi<any[]>(`/api/jobs/${jobId}/media`);

@@ -47,6 +47,13 @@ type Helpers = {
   nowIso: () => string;
   issueSession: (c: { env: Env; req: { url: string } }, userId: string, organizationId: string) => Promise<string>;
   cookieSecure: (url: string) => boolean;
+  sessionCookie: (c: { req: { url: string; header: (name: string) => string | undefined } }) => {
+    httpOnly: boolean;
+    path: string;
+    sameSite: "None" | "Lax";
+    secure: boolean;
+    maxAge: number;
+  };
   COOKIE: string;
   SESSION_DAYS: number;
 };
@@ -155,13 +162,7 @@ export function registerTeamProofRoutes(app: Hono<AppEnv>, helpers: Helpers) {
     const accepted = await acceptInvite(dbOf(c.env), c.req.param("token"), parsed.data);
     if (!accepted.ok) return c.json({ error: accepted.error }, accepted.status);
     const signed = await helpers.issueSession(c, accepted.userId, accepted.organizationId);
-    setCookie(c, helpers.COOKIE, signed, {
-      httpOnly: true,
-      path: "/",
-      sameSite: "Lax",
-      secure: helpers.cookieSecure(c.req.url),
-      maxAge: helpers.SESSION_DAYS * 24 * 60 * 60,
-    });
+    setCookie(c, helpers.COOKIE, signed, helpers.sessionCookie(c));
     return c.json({ ok: true, role: accepted.role });
   });
 

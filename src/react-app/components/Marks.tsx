@@ -1,3 +1,4 @@
+import { apiUrl } from "../lib/api-base";
 import { useTheme } from "../theme";
 
 /**
@@ -33,7 +34,7 @@ export function BrandLogo({
   size?: number;
 }) {
   void companyName;
-  if (logoUrl) return <img src={logoUrl} alt="" />;
+  if (logoUrl) return <img src={apiUrl(logoUrl)} alt="" />;
   return <SiteLoopMark size={size} surface="light" />;
 }
 
@@ -54,7 +55,7 @@ export function AppBrandMark({
     return (
       <img
         className="brand-logo-img"
-        src={logoUrl}
+        src={apiUrl(logoUrl)}
         width={size}
         height={size}
         alt=""

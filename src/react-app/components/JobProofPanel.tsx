@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Job, JobProof, JobReview, JobTask } from "../../shared/types";
 import { PROOF_STATUS_LABEL } from "../../shared/types";
 import { patch, post } from "../api";
+import { apiUrl } from "../lib/api-base";
 
 export function JobProofPanel({ job, onChange }: { job: Job; onChange: (job: Job) => void }) {
   const proof = job.proof;
@@ -35,11 +36,11 @@ export function JobProofPanel({ job, onChange }: { job: Job; onChange: (job: Job
           </strong>
           <div className="two">
             <figure>
-              {task.beforeUrl ? <img src={task.beforeUrl} alt="Before" /> : <div className="no-photo">No before photo</div>}
+              {task.beforeUrl ? <img src={apiUrl(task.beforeUrl)} alt="Before" /> : <div className="no-photo">No before photo</div>}
               <figcaption>Before</figcaption>
             </figure>
             <figure>
-              {task.afterUrl ? <img src={task.afterUrl} alt="After" /> : <div className="no-photo">No after photo</div>}
+              {task.afterUrl ? <img src={apiUrl(task.afterUrl)} alt="After" /> : <div className="no-photo">No after photo</div>}
               <figcaption>After</figcaption>
             </figure>
           </div>
@@ -87,7 +88,7 @@ export function JobProofPanel({ job, onChange }: { job: Job; onChange: (job: Job
             setBusy(true);
             void post<{ reportUrl: string | null }>(`/api/jobs/${job.id}/proof/approve`)
               .then(async () => {
-                const refreshed = await fetch(`/api/jobs/${job.id}`, { credentials: "include" }).then((response) => response.json() as Promise<Job>);
+                const refreshed = await fetch(apiUrl(`/api/jobs/${job.id}`), { credentials: "include" }).then((response) => response.json() as Promise<Job>);
                 onChange(refreshed);
                 setNote("Approved. The client report link is ready.");
               })

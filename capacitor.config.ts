@@ -6,9 +6,6 @@ const config: CapacitorConfig = {
   webDir: "dist/client",
   server: {
     androidScheme: "https",
-    // Load the live Cloudflare deployment so the native shell talks to the same
-    // Worker API, D1 database and session cookies as the web/PWA app.
-    url: "https://siteloop.drianotiato.workers.dev",
     cleartext: false,
   },
   android: {

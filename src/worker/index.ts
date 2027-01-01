@@ -101,8 +101,22 @@ function slugify(value: string) {
     .slice(0, 40) || "workspace";
 }
 
+const NATIVE_ORIGINS = new Set(["https://localhost", "http://localhost", "capacitor://localhost", "ionic://localhost"]);
+
 function cookieSecure(url: string) {
   return new URL(url).protocol === "https:";
+}
+
+function sessionCookie(c: { req: { url: string; header: (name: string) => string | undefined } }) {
+  const origin = c.req.header("Origin");
+  const crossSite = Boolean(origin && origin !== new URL(c.req.url).origin && NATIVE_ORIGINS.has(origin));
+  return {
+    httpOnly: true,
+    path: "/",
+    sameSite: (crossSite ? "None" : "Lax") as "None" | "Lax",
+    secure: crossSite || cookieSecure(c.req.url),
+    maxAge: SESSION_DAYS * 24 * 60 * 60,
+  };
 }
 
 async function issueSession(
@@ -174,14 +188,25 @@ const PREFIX: Record<DocumentType, { kind: string; prefix: string }> = {
   certificate: { kind: "certificate", prefix: "CMP" },
 };
 
+function allowedOrigin(requestUrl: string, origin: string | undefined) {
+  if (!origin) return null;
+  if (origin === new URL(requestUrl).origin) return origin;
+  if (NATIVE_ORIGINS.has(origin)) return origin;
+  return null;
+}
+
 app.use("/api/*", async (c, next) => {
-  const method = c.req.method;
-  if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
-    const origin = c.req.header("Origin");
-    if (origin && origin !== new URL(c.req.url).origin) {
-      return c.json({ error: "Invalid origin" }, 403);
-    }
+  const origin = c.req.header("Origin");
+  const allowed = allowedOrigin(c.req.url, origin);
+  if (origin && !allowed) return c.json({ error: "Invalid origin" }, 403);
+  if (allowed) {
+    c.header("Access-Control-Allow-Origin", allowed);
+    c.header("Access-Control-Allow-Credentials", "true");
+    c.header("Access-Control-Allow-Headers", "Content-Type");
+    c.header("Access-Control-Allow-Methods", "GET,POST,PATCH,PUT,DELETE,OPTIONS");
+    c.header("Vary", "Origin");
   }
+  if (c.req.method === "OPTIONS") return c.body(null, 204);
   await next();
 });
 
@@ -368,13 +393,7 @@ app.post("/api/auth/signup", async (c) => {
   ]);
 
   const signed = await issueSession(c, userId, organizationId);
-  setCookie(c, COOKIE, signed, {
-    httpOnly: true,
-    path: "/",
-    sameSite: "Lax",
-    secure: cookieSecure(c.req.url),
-    maxAge: SESSION_DAYS * 24 * 60 * 60,
-  });
+  setCookie(c, COOKIE, signed, sessionCookie(c));
   return c.json({ ok: true });
 });
 
@@ -394,13 +413,7 @@ app.post("/api/auth/signin", async (c) => {
   const membership = await db.select().from(memberships).where(eq(memberships.userId, user.id)).get();
   if (!membership) return c.json({ error: "This account has no workspace." }, 403);
   const signed = await issueSession(c, user.id, membership.organizationId);
-  setCookie(c, COOKIE, signed, {
-    httpOnly: true,
-    path: "/",
-    sameSite: "Lax",
-    secure: cookieSecure(c.req.url),
-    maxAge: SESSION_DAYS * 24 * 60 * 60,
-  });
+  setCookie(c, COOKIE, signed, sessionCookie(c));
   return c.json({ ok: true });
 });
 
@@ -410,13 +423,7 @@ app.post("/api/auth/demo", async (c) => {
   const user = await db.select().from(users).where(eq(users.email, DEMO_EMAIL)).get();
   if (!user) return c.json({ error: "Demo workspace is unavailable." }, 500);
   const signed = await issueSession(c, DEMO_USER_ID, DEMO_ORG_ID);
-  setCookie(c, COOKIE, signed, {
-    httpOnly: true,
-    path: "/",
-    sameSite: "Lax",
-    secure: cookieSecure(c.req.url),
-    maxAge: SESSION_DAYS * 24 * 60 * 60,
-  });
+  setCookie(c, COOKIE, signed, sessionCookie(c));
   return c.json({ ok: true });
 });
 
@@ -1621,6 +1628,7 @@ registerTeamProofRoutes(app, {
   nowIso,
   issueSession,
   cookieSecure,
+  sessionCookie,
   COOKIE,
   SESSION_DAYS,
 });

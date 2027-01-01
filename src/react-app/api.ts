@@ -14,6 +14,7 @@ import {
   type OutboxMethod,
 } from "./lib/offline-queue";
 import { applyQueuedMutation, classifyPath, mutationLabel } from "./lib/offline-apply";
+import { apiUrl } from "./lib/api-base";
 
 export class ApiError extends Error {
   status: number;
@@ -36,7 +37,7 @@ export async function networkApi<T>(path: string, init?: RequestInit): Promise<T
   if (init?.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const response = await fetch(path, { ...init, headers, credentials: "include" });
+  const response = await fetch(apiUrl(path), { ...init, headers, credentials: "include" });
   return (await parse(response)) as T;
 }
 

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { Job, JobTask, Technician } from "../../shared/types";
 import { get, patch, post } from "../api";
 import { initials } from "../components/ui";
+import { apiUrl } from "../lib/api-base";
 import { useSession } from "../session";
 
 type View = "home" | "job" | "updates" | "profile";
@@ -11,7 +12,7 @@ async function uploadPhoto(jobId: string, taskId: string, slot: "before" | "afte
   form.set("file", file);
   form.set("taskId", taskId);
   form.set("slot", slot);
-  const response = await fetch(`/api/field/jobs/${jobId}/photos`, { method: "POST", body: form, credentials: "include" });
+  const response = await fetch(apiUrl(`/api/field/jobs/${jobId}/photos`), { method: "POST", body: form, credentials: "include" });
   const data = (await response.json()) as { job?: Job; error?: string };
   if (!response.ok) throw new Error(data.error || "Upload failed");
   return data.job!;
@@ -287,7 +288,7 @@ function TaskEditor({
       </label>
       <div className="two">
         <label className="photo-slot">
-          {task.beforeUrl ? <img src={task.beforeUrl} alt="Before" /> : <span>Tap to add before photo</span>}
+          {task.beforeUrl ? <img src={apiUrl(task.beforeUrl)} alt="Before" /> : <span>Tap to add before photo</span>}
           <input
             type="file"
             accept="image/*"
@@ -299,7 +300,7 @@ function TaskEditor({
           />
         </label>
         <label className="photo-slot">
-          {task.afterUrl ? <img src={task.afterUrl} alt="After" /> : <span>Tap to add after photo</span>}
+          {task.afterUrl ? <img src={apiUrl(task.afterUrl)} alt="After" /> : <span>Tap to add after photo</span>}
           <input
             type="file"
             accept="image/*"

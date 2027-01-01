@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import type { JobTask } from "../../shared/types";
+import { apiUrl } from "../lib/api-base";
 
 type ReportPayload = {
   token: string;
@@ -34,7 +35,7 @@ export function ClientReportPage() {
 
   useEffect(() => {
     if (!token) return;
-    void fetch(`/api/public/reports/${token}`)
+    void fetch(apiUrl(`/api/public/reports/${token}`))
       .then(async (response) => {
         const data = (await response.json()) as ReportPayload & { error?: string };
         if (!response.ok) throw new Error(data.error || "Report not found");
@@ -59,7 +60,7 @@ export function ClientReportPage() {
         extra = " The Google link is not set up yet.";
       }
     }
-    const response = await fetch(`/api/public/reports/${token}/review`, {
+    const response = await fetch(apiUrl(`/api/public/reports/${token}/review`), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -83,7 +84,7 @@ export function ClientReportPage() {
       <header className="client-bar">
         <b>{report.business}</b>
         <span>
-          {report.logoUrl ? <img src={report.logoUrl} alt="" width={28} height={28} /> : null}
+          {report.logoUrl ? <img src={apiUrl(report.logoUrl)} alt="" width={28} height={28} /> : null}
           SiteLoop
         </span>
       </header>
@@ -111,7 +112,7 @@ export function ClientReportPage() {
               <figure>
                 {task.beforeUrl ? (
                   <button type="button" onClick={() => setPreview(task.beforeUrl)}>
-                    <img src={task.beforeUrl} alt={`${task.name}, Before`} />
+                    <img src={apiUrl(task.beforeUrl)} alt={`${task.name}, Before`} />
                   </button>
                 ) : (
                   <div className="no-photo">No photo</div>
@@ -121,7 +122,7 @@ export function ClientReportPage() {
               <figure>
                 {task.afterUrl ? (
                   <button type="button" onClick={() => setPreview(task.afterUrl)}>
-                    <img src={task.afterUrl} alt={`${task.name}, After`} />
+                    <img src={apiUrl(task.afterUrl)} alt={`${task.name}, After`} />
                   </button>
                 ) : (
                   <div className="no-photo">No photo</div>
@@ -171,7 +172,7 @@ export function ClientReportPage() {
       </main>
       {preview ? (
         <dialog open className="photo-dialog" onClick={() => setPreview(null)}>
-          <img src={preview} alt="" />
+          <img src={apiUrl(preview)} alt="" />
         </dialog>
       ) : null}
     </div>

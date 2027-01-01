@@ -6,6 +6,7 @@ import { LetterheadPreview } from "../components/LetterheadPreview";
 import { AppBrandMark } from "../components/Marks";
 import { LogoColorSwatches } from "../components/LogoColorSwatches";
 import { TemplatePicker } from "../components/TemplatePicker";
+import { apiUrl } from "../lib/api-base";
 import { extractLogoColors } from "../lib/logo-colors";
 import { useSession } from "../session";
 import { useTheme } from "../theme";
@@ -158,7 +159,7 @@ export function OnboardingPage() {
     const form = new FormData();
     form.set("kind", "logo");
     form.set("file", file);
-    const response = await fetch("/api/branding/upload", { method: "POST", body: form, credentials: "include" });
+    const response = await fetch(apiUrl("/api/branding/upload"), { method: "POST", body: form, credentials: "include" });
     const updated = (await response.json()) as Branding & { error?: string };
     if (!response.ok) {
       setError(updated.error || "Logo upload failed");
