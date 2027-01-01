@@ -6,6 +6,7 @@ import { useCache } from "../cache-context";
 import { PendingSyncTag, isPending } from "../components/SyncStatus";
 import { Modal, initials } from "../components/ui";
 import { ContactPickerButton } from "../components/ContactPickerButton";
+import { Link } from "react-router-dom";
 
 export function CrewPage() {
   const { cache, revalidateTechnicians, upsertTechnician, removeTechnician } = useCache();
@@ -44,16 +45,21 @@ export function CrewPage() {
           <div className="crumbs">Roster</div>
           <h1 className="page-title">Technicians & service providers</h1>
         </div>
-        <button
-          className="btn btn-primary"
-          type="button"
-          onClick={() => {
-            setEditing(null);
-            setOpen(true);
-          }}
-        >
-          Add crew
-        </button>
+        <div className="toolbar">
+          <Link className="btn" to="/team">
+            Invite to app
+          </Link>
+          <button
+            className="btn btn-primary"
+            type="button"
+            onClick={() => {
+              setEditing(null);
+              setOpen(true);
+            }}
+          >
+            Add crew
+          </button>
+        </div>
       </div>
       <div className="grid-2">
         {crew.map((tech) => (

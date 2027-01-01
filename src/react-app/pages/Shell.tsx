@@ -8,6 +8,7 @@ import {
   MoreHorizontal,
   Palette,
   Users,
+  UserPlus,
   Wrench,
 } from "lucide-react";
 import { post } from "../api";
@@ -23,11 +24,13 @@ const desktopLinks = [
   { to: "/documents", label: "Documents", icon: FileText },
   { to: "/clients", label: "Clients", icon: Building2 },
   { to: "/crew", label: "Technicians", icon: Wrench },
+  { to: "/team", label: "Team", icon: UserPlus },
   { to: "/brand", label: "Brand Studio", icon: Palette },
 ];
 
 export function Shell() {
-  const { user, branding, workspaces, organizationId, refresh, signOut } = useSession();
+  const { user, branding, workspaces, organizationId, refresh, signOut, role } = useSession();
+  const links = desktopLinks.filter((link) => role === "owner" || link.to !== "/brand");
   const { resolved, toggle } = useTheme();
   const navigate = useNavigate();
 
@@ -52,7 +55,7 @@ export function Shell() {
           </div>
         </div>
         <nav className="nav-list">
-          {desktopLinks.map((link) => (
+          {links.map((link) => (
             <NavLink
               key={link.to}
               to={link.to}
@@ -91,7 +94,7 @@ export function Shell() {
             <div className="avatar">{initials(user?.name || "SL")}</div>
             <div>
               <strong>{user?.name}</strong>
-              <small>Field Engineer</small>
+              <small>{role === "manager" ? "Manager" : "Owner"}</small>
             </div>
           </div>
           <button

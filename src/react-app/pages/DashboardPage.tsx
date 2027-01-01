@@ -5,9 +5,11 @@ import { useCache } from "../cache-context";
 import { DASHBOARD_TOUR_STEPS, SpotlightTour } from "../components/SpotlightTour";
 import { DocBadge, JobBadge } from "../components/ui";
 import { consumeProductTourRequest, peekProductTourRequest } from "../tour";
+import { useSession } from "../session";
 
 export function DashboardPage() {
   const { cache, revalidateDashboard } = useCache();
+  const { role } = useSession();
   const data = cache.dashboard;
   const [tourOpen, setTourOpen] = useState(() => peekProductTourRequest());
   const navigate = useNavigate();
@@ -80,9 +82,11 @@ export function DashboardPage() {
           <button className="btn" type="button" onClick={() => navigate("/clients?new=1")}>
             New client
           </button>
-          <button className="btn" type="button" data-tour="brand-studio" onClick={() => navigate("/brand")}>
-            Brand Studio
-          </button>
+          {role === "owner" ? (
+            <button className="btn" type="button" data-tour="brand-studio" onClick={() => navigate("/brand")}>
+              Brand Studio
+            </button>
+          ) : null}
         </div>
       </div>
       <div className="grid-2">

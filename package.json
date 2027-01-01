@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Site Loop — single-user field-service job, client and document manager for technical contractors.",
+  "description": "Site Loop — multi-tenant field-service CRM, team workspace and branded documents for technical contractors.",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",

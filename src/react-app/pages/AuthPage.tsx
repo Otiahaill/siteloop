@@ -86,8 +86,8 @@ export function AuthPage() {
             </>
           ) : null}
           <label className="field">
-            <span>Email</span>
-            <input name="email" type="email" required defaultValue={mode === "signin" ? "demo@hemprod.co.ke" : ""} />
+            <span>{mode === "signin" ? "Email or phone" : "Email"}</span>
+            <input name="email" type={mode === "signin" ? "text" : "email"} required defaultValue={mode === "signin" ? "demo@hemprod.co.ke" : ""} />
           </label>
           <label className="field">
             <span>Password</span>

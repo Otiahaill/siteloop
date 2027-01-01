@@ -65,6 +65,7 @@ export function BrandStudioPage() {
       primaryColor: draft.primaryColor,
       accentColor: draft.accentColor,
       defaultTemplate: draft.defaultTemplate,
+      googleReviewUrl: draft.googleReviewUrl,
     });
     setBranding(updated);
     setBrandingCache(updated);
@@ -159,6 +160,14 @@ export function BrandStudioPage() {
             <label className="field">
               <span>Website</span>
               <input value={draft.website} onChange={(event) => setDraft({ ...draft, website: event.target.value })} />
+            </label>
+            <label className="field" style={{ gridColumn: "1 / -1" }}>
+              <span>Google review link</span>
+              <input
+                value={draft.googleReviewUrl ?? ""}
+                onChange={(event) => setDraft({ ...draft, googleReviewUrl: event.target.value })}
+                placeholder="https://search.google.com/local/writereview?placeid=..."
+              />
             </label>
             <label className="field">
               <span>KRA PIN</span>

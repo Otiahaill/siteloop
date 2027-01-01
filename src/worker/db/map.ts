@@ -52,6 +52,7 @@ export function mapBranding(row: BrandingRow): Branding {
     primaryColor: row.primaryColor,
     accentColor: row.accentColor,
     defaultTemplate: row.defaultTemplate as DocumentTemplate,
+    googleReviewUrl: row.googleReviewUrl ?? "",
   };
 }
 
@@ -82,6 +83,8 @@ export function mapTechnician(row: TechnicianRow): Technician {
     rateUnit: row.rateUnit as RateUnit,
     availability: row.availability as Availability,
     notes: row.notes,
+    email: row.email ?? "",
+    userId: row.userId ?? null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -157,6 +160,7 @@ export function mapDocument(row: DocumentRow, extras?: Partial<DocumentRecord>):
 }
 
 export function mapMedia(row: any) {
+  const demo = typeof row.storageKey === "string" && row.storageKey.startsWith("demo/");
   return {
     id: row.id,
     organizationId: row.organizationId,
@@ -168,11 +172,22 @@ export function mapMedia(row: any) {
     width: row.width ?? null,
     height: row.height ?? null,
     durationMs: row.durationMs ?? null,
+    taskId: row.taskId ?? null,
+    slot: row.slot ?? null,
     createdAt: row.createdAt,
     createdBy: row.createdBy,
-    url: `/api/media/${row.id}`,
-    thumbUrl: row.thumbKey ? `/api/media/${row.id}?variant=thumb` : null,
+    url: demo ? `/${row.storageKey}` : `/api/media/${row.id}`,
+    thumbUrl: demo ? `/${row.storageKey}` : row.thumbKey ? `/api/media/${row.id}?variant=thumb` : null,
   };
+}
+
+export function parseWorkDone(raw: string): string[] {
+  try {
+    const parsed = JSON.parse(raw) as string[];
+    return Array.isArray(parsed) ? parsed.filter((item) => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
 }
 
 export function mapNote(row: any) {

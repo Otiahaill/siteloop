@@ -5,7 +5,7 @@ import { useTheme } from "../theme";
 import { requestProductTour } from "../tour";
 
 export function MorePage() {
-  const { workspaces, organizationId, refresh, signOut, user, setOnboardingCompleted } = useSession();
+  const { workspaces, organizationId, refresh, signOut, user, setOnboardingCompleted, role } = useSession();
   const { preference, setPreference, resolved, toggle } = useTheme();
   const navigate = useNavigate();
 
@@ -22,9 +22,14 @@ export function MorePage() {
         <Link className="btn" to="/">
           Dashboard
         </Link>
-        <Link className="btn" to="/brand">
-          Brand Studio & Settings
+        <Link className="btn" to="/team">
+          Team & seats
         </Link>
+        {role === "owner" ? (
+          <Link className="btn" to="/brand">
+            Brand Studio & Settings
+          </Link>
+        ) : null}
         <button
           className="btn"
           type="button"

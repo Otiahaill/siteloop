@@ -9,6 +9,7 @@ import { DocumentPreview } from "../components/DocumentPreview";
 import { JobBadge, initials } from "../components/ui";
 import { PdfToast } from "../components/PdfToast";
 import { EvidenceSection } from "../components/EvidenceSection";
+import { JobProofPanel } from "../components/JobProofPanel";
 import { savePdf } from "../lib/pdf-actions";
 import { useSession } from "../session";
 
@@ -66,6 +67,8 @@ export function JobDetailPage() {
           </select>
         </div>
       </div>
+
+      <JobProofPanel job={job} onChange={upsertJob} />
 
       <EvidenceSection jobId={job.id} />
 

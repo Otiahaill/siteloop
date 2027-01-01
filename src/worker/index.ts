@@ -30,7 +30,11 @@ import {
   technicians,
   users,
 } from "./db/schema";
+import { loadReviews, loadTasks, mapProof, technicianAssigned, technicianIdForUser } from "./proof";
+import { isOffice, isOwner, isTechnician, technicianBlocked } from "./roles";
+import { registerTeamProofRoutes } from "./routes";
 import { DEMO_EMAIL, DEMO_ORG_ID, DEMO_USER_ID, ensureHemprodSeed } from "./seed";
+import { ensureProof } from "./proof";
 
 type AppEnv = {
   Bindings: Env;
@@ -70,7 +74,10 @@ async function serveAsset(request: Request, env: Env): Promise<Response> {
   const response = await ((env as unknown as { ASSETS: Fetcher }).ASSETS).fetch(request);
   const url = new URL(request.url);
   const ext = url.pathname.split(".").pop()?.toLowerCase() ?? "";
-  const isHtml = response.headers.get("Content-Type")?.includes("text/html") || !url.pathname.slice(1).includes(".");
+  const existing = response.headers.get("Content-Type") ?? "";
+  // Vite serves CSS imports as JavaScript modules. Do not rewrite a type the asset server already set.
+  if (existing && !existing.includes("octet-stream")) return response;
+  const isHtml = !url.pathname.slice(1).includes(".");
   const type = CONTENT_TYPES[ext] ?? (isHtml ? CONTENT_TYPES.html : undefined);
   if (!type || response.status === 304) return response;
   const headers = new Headers(response.headers);
@@ -284,6 +291,11 @@ const credentialsSchema = z.object({
   companyName: z.string().min(2).optional(),
 });
 
+const signinSchema = z.object({
+  email: z.string().min(3),
+  password: z.string().min(8),
+});
+
 app.post("/api/auth/signup", async (c) => {
   const parsed = credentialsSchema.safeParse(await c.req.json());
   if (!parsed.success || !parsed.data.name || !parsed.data.companyName) {
@@ -303,6 +315,7 @@ app.post("/api/auth/signup", async (c) => {
   await db.insert(users).values({
     id: userId,
     email,
+    phone: "",
     name: parsed.data.name.trim(),
     passwordHash: await hashPassword(parsed.data.password),
     createdAt,
@@ -312,6 +325,9 @@ app.post("/api/auth/signup", async (c) => {
     name: parsed.data.companyName.trim(),
     slug,
     onboardingCompleted: false,
+    plan: "team",
+    seatLimit: 5,
+    extraSeats: 0,
     createdAt,
   });
   await db.insert(memberships).values({
@@ -340,6 +356,7 @@ app.post("/api/auth/signup", async (c) => {
     primaryColor: "#141619",
     accentColor: "#D97706",
     defaultTemplate: "A",
+    googleReviewUrl: "",
   });
   await db.insert(sequences).values([
     { organizationId, kind: "job", nextNumber: 1 },
@@ -362,12 +379,15 @@ app.post("/api/auth/signup", async (c) => {
 });
 
 app.post("/api/auth/signin", async (c) => {
-  const parsed = credentialsSchema.safeParse(await c.req.json());
-  if (!parsed.success) return c.json({ error: "Enter a valid email and password." }, 400);
+  const parsed = signinSchema.safeParse(await c.req.json());
+  if (!parsed.success) return c.json({ error: "Enter a valid email or phone and password." }, 400);
   await ensureHemprodSeed(dbOf(c.env)).catch(() => undefined);
   const db = dbOf(c.env);
-  const email = parsed.data.email.trim().toLowerCase();
-  const user = await db.select().from(users).where(eq(users.email, email)).get();
+  const identifier = parsed.data.email.trim();
+  const email = identifier.toLowerCase();
+  const user =
+    (await db.select().from(users).where(eq(users.email, email)).get()) ??
+    (await db.select().from(users).where(eq(users.phone, identifier)).get());
   if (!user || !(await verifyPassword(parsed.data.password, user.passwordHash))) {
     return c.json({ error: "Email or password is incorrect." }, 401);
   }
@@ -411,8 +431,17 @@ app.post("/api/auth/signout", async (c) => {
   return c.json({ ok: true });
 });
 
+function isPublicApi(path: string) {
+  return (
+    path.startsWith("/api/auth/") ||
+    path === "/api/health" ||
+    path.startsWith("/api/public/") ||
+    path.startsWith("/api/invites/")
+  );
+}
+
 app.use("/api/*", async (c, next) => {
-  if (c.req.path.startsWith("/api/auth/") || c.req.path === "/api/health") {
+  if (isPublicApi(c.req.path)) {
     await next();
     return;
   }
@@ -425,7 +454,11 @@ app.use("/api/*", async (c, next) => {
     .from(memberships)
     .where(and(eq(memberships.userId, session.userId), eq(memberships.organizationId, session.organizationId)))
     .get();
-  c.set("role", membership?.role ?? "member");
+  const role = membership?.role === "member" ? "manager" : (membership?.role ?? "owner");
+  c.set("role", role);
+  if (isTechnician(role) && technicianBlocked(c.req.path, c.req.method)) {
+    return c.json({ error: "Technicians can only open assigned field jobs." }, 403);
+  }
   await next();
 });
 
@@ -451,10 +484,14 @@ app.get("/api/auth/me", async (c) => {
   }
   const currentOrg = await db.select().from(organizations).where(eq(organizations.id, session.organizationId)).get();
   const brand = await db.select().from(branding).where(eq(branding.organizationId, session.organizationId)).get();
+  const membership = memberRows.find((row) => row.organizationId === session.organizationId);
+  const role = membership?.role === "member" ? "manager" : (membership?.role ?? "owner");
   return c.json({
-    user: { id: user.id, email: user.email, name: user.name },
+    user: { id: user.id, email: user.email, name: user.name, phone: user.phone ?? "" },
     organizationId: session.organizationId,
-    onboardingCompleted: Boolean(currentOrg?.onboardingCompleted),
+    role,
+    technicianId: membership?.technicianId ?? null,
+    onboardingCompleted: Boolean(currentOrg?.onboardingCompleted) || role === "technician" || role === "manager",
     workspaces,
     branding: brand ? mapBranding(brand) : null,
   });
@@ -473,6 +510,7 @@ app.get("/api/onboarding", async (c) => {
 });
 
 app.post("/api/onboarding/complete", async (c) => {
+  if (!isOwner(c.get("role"))) return c.json({ error: "Only the owner can finish onboarding." }, 403);
   const orgId = c.get("organizationId");
   const db = dbOf(c.env);
   const org = await db.select().from(organizations).where(eq(organizations.id, orgId)).get();
@@ -509,6 +547,7 @@ app.post("/api/auth/switch", async (c) => {
 });
 
 app.get("/api/dashboard", async (c) => {
+  if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
   const org = c.get("organizationId");
   const db = dbOf(c.env);
   const jobRows = await db.select().from(jobs).where(eq(jobs.organizationId, org)).orderBy(desc(jobs.updatedAt));
@@ -656,6 +695,8 @@ app.post("/api/technicians", async (c) => {
     id: newId("tec"),
     organizationId: c.get("organizationId"),
     ...parsed.data,
+    email: "",
+    userId: null,
     createdAt: stamp,
     updatedAt: stamp,
   };
@@ -733,14 +774,34 @@ async function hydrateJob(env: Env, organizationId: string, jobId: string) {
     .from(documents)
     .where(and(eq(documents.jobId, row.id), eq(documents.organizationId, organizationId)))
     .orderBy(desc(documents.updatedAt));
+  const proof = await ensureProof(db, organizationId, row.id);
+  const tasks = await loadTasks(db, organizationId, row.id);
+  const reviews = await loadReviews(db, organizationId, row.id);
   return mapJob(row, {
     client: client ? mapClient(client) : null,
     technicians: techRows,
     documents: docRows.map((doc) => mapDocument(doc)),
+    tasks,
+    proof: mapProof(proof),
+    reviews,
   });
 }
 
+async function assertJobVisible(c: { env: Env; get: (key: "organizationId" | "role" | "userId") => string }, jobId: string) {
+  const org = c.get("organizationId");
+  const job = await dbOf(c.env).select().from(jobs).where(and(eq(jobs.id, jobId), eq(jobs.organizationId, org))).get();
+  if (!job) return { ok: false as const, error: "Job not found.", status: 404 as const };
+  if (isTechnician(c.get("role"))) {
+    const techId = await technicianIdForUser(dbOf(c.env), org, c.get("userId"));
+    if (!techId || !(await technicianAssigned(dbOf(c.env), org, jobId, techId))) {
+      return { ok: false as const, error: "Job not found.", status: 404 as const };
+    }
+  }
+  return { ok: true as const, job };
+}
+
 app.get("/api/jobs", async (c) => {
+  if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
   const org = c.get("organizationId");
   const status = c.req.query("status");
   const q = c.req.query("q")?.trim();
@@ -770,6 +831,7 @@ const jobSchema = z.object({
 });
 
 app.post("/api/jobs", async (c) => {
+  if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
   const parsed = jobSchema.safeParse(await c.req.json());
   if (!parsed.success) return c.json({ error: "Job title is required." }, 400);
   const org = c.get("organizationId");
@@ -802,12 +864,15 @@ app.post("/api/jobs", async (c) => {
 });
 
 app.get("/api/jobs/:id", async (c) => {
+  const visible = await assertJobVisible(c, c.req.param("id"));
+  if (!visible.ok) return c.json({ error: visible.error }, visible.status);
   const job = await hydrateJob(c.env, c.get("organizationId"), c.req.param("id"));
   if (!job) return c.json({ error: "Job not found." }, 404);
   return c.json(job);
 });
 
 app.patch("/api/jobs/:id", async (c) => {
+  if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
   const org = c.get("organizationId");
   const parsed = jobSchema.partial().safeParse(await c.req.json());
   if (!parsed.success) return c.json({ error: "Invalid job payload." }, 400);
@@ -834,6 +899,7 @@ app.patch("/api/jobs/:id", async (c) => {
 });
 
 app.delete("/api/jobs/:id", async (c) => {
+  if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
   const org = c.get("organizationId");
   const db = dbOf(c.env);
   const existing = await db
@@ -848,6 +914,7 @@ app.delete("/api/jobs/:id", async (c) => {
 });
 
 app.post("/api/jobs/:id/assign", async (c) => {
+  if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
   const org = c.get("organizationId");
   const body = z.object({ technicianId: z.string() }).safeParse(await c.req.json());
   if (!body.success) return c.json({ error: "Technician is required." }, 400);
@@ -892,6 +959,7 @@ app.post("/api/jobs/:id/assign", async (c) => {
 });
 
 app.delete("/api/jobs/:id/assign/:technicianId", async (c) => {
+  if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
   const org = c.get("organizationId");
   const db = dbOf(c.env);
   const job = await db
@@ -1252,12 +1320,14 @@ const brandingSchema = z.object({
   primaryColor: z.string().optional(),
   accentColor: z.string().optional(),
   defaultTemplate: z.enum(["A", "B", "C", "D", "E"]).optional(),
+  googleReviewUrl: z.string().optional(),
   logoDataUrl: z.string().nullable().optional(),
   stampDataUrl: z.string().nullable().optional(),
   signatureDataUrl: z.string().nullable().optional(),
 });
 
 app.patch("/api/branding", async (c) => {
+  if (!isOwner(c.get("role"))) return c.json({ error: "Only the owner can change branding." }, 403);
   const org = c.get("organizationId");
   const parsed = brandingSchema.safeParse(await c.req.json());
   if (!parsed.success) return c.json({ error: "Invalid branding payload." }, 400);
@@ -1273,6 +1343,7 @@ app.patch("/api/branding", async (c) => {
 });
 
 app.post("/api/branding/upload", async (c) => {
+  if (!isOwner(c.get("role"))) return c.json({ error: "Only the owner can change branding." }, 403);
   const org = c.get("organizationId");
   const form = await c.req.formData();
   const kind = String(form.get("kind") ?? "");
@@ -1360,6 +1431,7 @@ app.get("/api/organization/logo", async (c) => {
 
 // Remove the uploaded logo so the app falls back to the Site Loop mark.
 app.delete("/api/branding/logo", async (c) => {
+  if (!isOwner(c.get("role"))) return c.json({ error: "Only the owner can change branding." }, 403);
   const org = c.get("organizationId");
   const db = dbOf(c.env);
   const row = await db.select().from(branding).where(eq(branding.organizationId, org)).get();
@@ -1379,19 +1451,18 @@ app.delete("/api/branding/logo", async (c) => {
 // ---------- job evidence: images, voice notes and text notes ----------
 
 app.get("/api/jobs/:id/media", async (c) => {
-  const org = c.get("organizationId");
+  const visible = await assertJobVisible(c, c.req.param("id"));
+  if (!visible.ok) return c.json({ error: visible.error }, visible.status);
   const jobId = c.req.param("id");
-  const job = await dbOf(c.env).select().from(jobs).where(and(eq(jobs.id, jobId), eq(jobs.organizationId, org))).get();
-  if (!job) return c.json({ error: "Job not found." }, 404);
   const rows = await dbOf(c.env).select().from(media).where(eq(media.jobId, jobId)).orderBy(desc(media.createdAt));
   return c.json(rows.map(mapMedia));
 });
 
 app.post("/api/jobs/:id/media", async (c) => {
+  const visible = await assertJobVisible(c, c.req.param("id"));
+  if (!visible.ok) return c.json({ error: visible.error }, visible.status);
   const org = c.get("organizationId");
   const jobId = c.req.param("id");
-  const job = await dbOf(c.env).select().from(jobs).where(and(eq(jobs.id, jobId), eq(jobs.organizationId, org))).get();
-  if (!job) return c.json({ error: "Job not found." }, 404);
   if (!c.env.UPLOADS) return c.json({ error: "Storage is not configured." }, 500);
   const form = await c.req.formData();
   const file = form.get("file");
@@ -1443,6 +1514,8 @@ app.post("/api/jobs/:id/media", async (c) => {
           width: form.get("width") ? Number(form.get("width")) : null,
           height: form.get("height") ? Number(form.get("height")) : null,
           durationMs: form.get("durationMs") ? Number(form.get("durationMs")) : null,
+          taskId: form.get("taskId") ? String(form.get("taskId")) : null,
+          slot: form.get("slot") ? String(form.get("slot")) : null,
           createdAt: new Date().toISOString(),
           createdBy: c.get("userId"),
         })
@@ -1459,8 +1532,25 @@ app.get("/api/media/:id", async (c) => {
   const org = c.get("organizationId");
   const row = await dbOf(c.env).select().from(media).where(eq(media.id, c.req.param("id"))).get();
   if (!row || row.organizationId !== org) return c.json({ error: "Not found." }, 404);
+  if (isTechnician(c.get("role"))) {
+    const visible = await assertJobVisible(c, row.jobId);
+    if (!visible.ok) return c.json({ error: "Not found." }, 404);
+  }
+  if (row.storageKey.startsWith("demo/")) {
+    const asset = await (c.env as unknown as { ASSETS: Fetcher }).ASSETS.fetch(new Request(new URL(`/${row.storageKey}`, c.req.url)));
+    return asset;
+  }
+  if (row.dataUrl?.startsWith("data:")) {
+    const [meta, b64] = row.dataUrl.split(",");
+    const contentType = meta.slice(5).split(";")[0] || row.mimeType;
+    const binary = atob(b64 ?? "");
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return new Response(bytes, { headers: { "Content-Type": contentType, "Cache-Control": "private, max-age=60" } });
+  }
   const key = c.req.query("variant") === "thumb" ? row.thumbKey || row.storageKey : row.storageKey;
   if (!key) return c.json({ error: "Not found." }, 404);
+  if (!c.env.UPLOADS) return c.json({ error: "File missing." }, 404);
   const object = await c.env.UPLOADS.get(key);
   if (!object) return c.json({ error: "File missing." }, 404);
   c.header("Cache-Control", "private, max-age=86400");
@@ -1485,19 +1575,18 @@ app.delete("/api/media/:id", async (c) => {
 });
 
 app.get("/api/jobs/:id/notes", async (c) => {
-  const org = c.get("organizationId");
+  const visible = await assertJobVisible(c, c.req.param("id"));
+  if (!visible.ok) return c.json({ error: visible.error }, visible.status);
   const jobId = c.req.param("id");
-  const job = await dbOf(c.env).select().from(jobs).where(and(eq(jobs.id, jobId), eq(jobs.organizationId, org))).get();
-  if (!job) return c.json({ error: "Job not found." }, 404);
   const rows = await dbOf(c.env).select().from(notes).where(eq(notes.jobId, jobId)).orderBy(desc(notes.createdAt));
   return c.json(rows.map(mapNote));
 });
 
 app.post("/api/jobs/:id/notes", async (c) => {
+  const visible = await assertJobVisible(c, c.req.param("id"));
+  if (!visible.ok) return c.json({ error: visible.error }, visible.status);
   const org = c.get("organizationId");
   const jobId = c.req.param("id");
-  const job = await dbOf(c.env).select().from(jobs).where(and(eq(jobs.id, jobId), eq(jobs.organizationId, org))).get();
-  if (!job) return c.json({ error: "Job not found." }, 404);
   const body = await c.req.json().catch(() => null);
   const text = typeof (body as any)?.body === "string" ? (body as any).body.trim() : "";
   if (!text) return c.json({ error: "Note text is required." }, 400);
@@ -1525,6 +1614,15 @@ app.delete("/api/notes/:id", async (c) => {
   if (!row || row.organizationId !== org) return c.json({ error: "Not found." }, 404);
   await dbOf(c.env).delete(notes).where(eq(notes.id, id));
   return c.json({ ok: true });
+});
+
+registerTeamProofRoutes(app, {
+  dbOf,
+  nowIso,
+  issueSession,
+  cookieSecure,
+  COOKIE,
+  SESSION_DAYS,
 });
 
 app.notFound(async (c) => {

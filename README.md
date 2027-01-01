@@ -27,11 +27,21 @@ The Worker also seeds Hemprod on first `/api/health` or demo sign-in if the work
 
 Newly signed-up workspaces open a 3-step onboarding wizard. The Hemprod demo workspace is marked `onboarding_completed` so it lands on the Dashboard. Replay onboarding or the product tour from Brand Studio or More.
 
-Demo login:
+Demo logins (password for every Hemprod account: `HemprodDemo!`):
 
-- Button: **Sign in as Hemprod Demo**
-- Email: `demo@hemprod.co.ke`
-- Password: `HemprodDemo!`
+| Role | Email |
+|---|---|
+| Owner | `demo@hemprod.co.ke` |
+| Manager | `manager@hemprod.co.ke` |
+| Technician (David Kiprono) | `david@hemprod.co.ke` |
+| Technician | `michael@hemprod.co.ke` |
+| Technician | `james@hemprod.co.ke` |
+
+- Button: **Sign in as Hemprod Demo** signs in the owner.
+- Completed demo job: **JOB-047 Gate repair**. Client report: `/r/hemprod-gate-report-demo`
+- Open job for technician proof: **JOB-052 AC unit servicing**
+
+Walk the flow: invite a technician from **Team**, they set a password on the invite link, submit proof on an assigned job, the manager approves on the job detail, the client opens the public report and leaves a review, and the review appears on the job.
 
 ## Typecheck and production build
 
@@ -62,6 +72,8 @@ After `wrangler d1 create`, copy the printed `database_id` into the `d1_database
 ## Tenant isolation
 
 Every tenant table includes `organization_id`. Authenticated queries and mutations always filter by the workspace on the signed session. Signing up creates a new organization, owner membership, branding row and document sequences. New organizations start with `onboarding_completed = false`; Hemprod is seeded as complete.
+
+Roles are **owner**, **manager** and **technician**. The API enforces them: technicians only see assigned jobs in the field workspace; managers run jobs, clients and team; the owner also controls branding. Team plan minimum is 5 seats. Invites are one-time links that expire after 7 days.
 
 ## PWA / Android
 
