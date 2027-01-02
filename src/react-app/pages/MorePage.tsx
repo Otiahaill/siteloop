@@ -43,9 +43,12 @@ export function MorePage() {
         <button className="btn" type="button" disabled>
           JobProof · coming soon
         </button>
-        <button className="btn" type="button" disabled>
-          Forms · coming soon
-        </button>
+        <Link className="btn" to="/forms">
+          Forms
+        </Link>
+        <Link className="btn" to="/leads">
+          Leads
+        </Link>
         {role === "owner" ? (
           <Link className="btn" to="/brand">
             Brand Studio & Settings

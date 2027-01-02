@@ -55,6 +55,11 @@ export type AuthEnv = Env & {
   GOOGLE_CLIENT_SECRET?: string;
   GOOGLE_BUSINESS_REVIEWS?: string;
   GBP_TOKEN_SECRET?: string;
+  TURNSTILE_SITE_KEY?: string;
+  TURNSTILE_SECRET_KEY?: string;
+  RESEND_API_KEY?: string;
+  LEAD_ALERT_FROM?: string;
+  LEAD_ALERT_TO?: string;
 };
 
 export function googleConfigured(env: AuthEnv) {
