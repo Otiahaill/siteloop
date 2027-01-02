@@ -43,6 +43,18 @@ import {
 } from "./google-business";
 import { googleBusinessConnections } from "./db/schema";
 import { googleBusinessReady, listWorkspaceReviews, recordReviewRequest, saveGoogleConnection, type ReviewsEnv } from "./reviews";
+import {
+  DEFAULT_FIELDS,
+  alertOwnerOfLead,
+  convertLead,
+  parseFields,
+  proAlertStub,
+  publicFormPayload,
+  slugifyForm,
+  verifyTurnstile,
+  type FormsEnv,
+} from "./forms";
+import { forms, leads, organizations } from "./db/schema";
 import { acceptInvite, createInvite, listInvites, listTeam, readInvite, seatUsage } from "./team";
 
 type Db = DrizzleD1Database<Record<string, never>>;
@@ -57,7 +69,7 @@ type AppEnv = {
 };
 
 type Helpers = {
-  dbOf: (env: AuthEnv & ReviewsEnv) => Db;
+  dbOf: (env: AuthEnv & ReviewsEnv & FormsEnv) => Db;
   nowIso: () => string;
 };
 
@@ -657,4 +669,194 @@ export function registerTeamProofRoutes(app: Hono<AppEnv>, helpers: Helpers) {
       return c.json({ error: error instanceof Error ? error.message : "Could not reply." }, 502);
     }
   });
+
+  app.get("/api/forms", async (c) => {
+    if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
+    const rows = await dbOf(c.env).select().from(forms).where(eq(forms.organizationId, c.get("organizationId"))).orderBy(desc(forms.updatedAt));
+    return c.json(rows.map((row) => ({ ...row, fields: parseFields(row.fieldsJson), heroUrl: row.heroKey || row.heroDataUrl ? `/api/forms/${row.id}/hero` : null })));
+  });
+
+  app.post("/api/forms", async (c) => {
+    if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
+    const parsed = z
+      .object({
+        title: z.string().min(2),
+        slug: z.string().optional(),
+        headline: z.string().optional().default(""),
+        offerText: z.string().optional().default(""),
+        fields: z.array(z.object({ id: z.string(), label: z.string(), type: z.enum(["text", "tel", "email", "textarea"]), required: z.boolean().optional() })).optional(),
+      })
+      .safeParse(await c.req.json());
+    if (!parsed.success) return c.json({ error: "Give the page a title." }, 400);
+    const stamp = nowIso();
+    const id = newId("frm");
+    const slug = slugifyForm(parsed.data.slug || parsed.data.title);
+    const taken = await dbOf(c.env).select().from(forms).where(eq(forms.slug, slug)).get();
+    if (taken) return c.json({ error: "That public link is already used." }, 409);
+    await dbOf(c.env).insert(forms).values({
+      id,
+      organizationId: c.get("organizationId"),
+      slug,
+      title: parsed.data.title.trim(),
+      headline: parsed.data.headline.trim(),
+      offerText: parsed.data.offerText.trim(),
+      fieldsJson: JSON.stringify(parsed.data.fields?.length ? parsed.data.fields : DEFAULT_FIELDS),
+      published: true,
+      createdAt: stamp,
+      updatedAt: stamp,
+    });
+    return c.json({ id, slug }, 201);
+  });
+
+  app.patch("/api/forms/:id", async (c) => {
+    if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
+    const row = await dbOf(c.env).select().from(forms).where(and(eq(forms.id, c.req.param("id")), eq(forms.organizationId, c.get("organizationId")))).get();
+    if (!row) return c.json({ error: "Form not found." }, 404);
+    const parsed = z
+      .object({
+        title: z.string().min(2).optional(),
+        headline: z.string().optional(),
+        offerText: z.string().optional(),
+        published: z.boolean().optional(),
+        fields: z.array(z.object({ id: z.string(), label: z.string(), type: z.enum(["text", "tel", "email", "textarea"]), required: z.boolean().optional() })).optional(),
+      })
+      .safeParse(await c.req.json());
+    if (!parsed.success) return c.json({ error: "Could not save the page." }, 400);
+    await dbOf(c.env)
+      .update(forms)
+      .set({
+        title: parsed.data.title?.trim() ?? row.title,
+        headline: parsed.data.headline ?? row.headline,
+        offerText: parsed.data.offerText ?? row.offerText,
+        published: parsed.data.published ?? row.published,
+        fieldsJson: parsed.data.fields ? JSON.stringify(parsed.data.fields) : row.fieldsJson,
+        updatedAt: nowIso(),
+      })
+      .where(eq(forms.id, row.id));
+    return c.json({ ok: true });
+  });
+
+  app.post("/api/forms/:id/hero", async (c) => {
+    if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
+    const row = await dbOf(c.env).select().from(forms).where(and(eq(forms.id, c.req.param("id")), eq(forms.organizationId, c.get("organizationId")))).get();
+    if (!row) return c.json({ error: "Form not found." }, 404);
+    const body = await c.req.formData();
+    const file = body.get("file");
+    if (!(file instanceof File)) return c.json({ error: "Choose a hero image." }, 400);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const key = `${row.organizationId}/forms/${row.id}/hero`;
+    if (c.env.UPLOADS) await c.env.UPLOADS.put(key, bytes, { httpMetadata: { contentType: file.type || "image/jpeg" } });
+    let binary = "";
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    const dataUrl = `data:${file.type || "image/jpeg"};base64,${btoa(binary)}`;
+    await dbOf(c.env).update(forms).set({ heroKey: c.env.UPLOADS ? key : null, heroDataUrl: dataUrl, updatedAt: nowIso() }).where(eq(forms.id, row.id));
+    return c.json({ ok: true });
+  });
+
+  app.get("/api/forms/:id/hero", async (c) => {
+    if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
+    const row = await dbOf(c.env).select().from(forms).where(and(eq(forms.id, c.req.param("id")), eq(forms.organizationId, c.get("organizationId")))).get();
+    if (!row) return c.json({ error: "Not found." }, 404);
+    return heroResponse(c.env, row);
+  });
+
+  app.get("/api/leads", async (c) => {
+    if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
+    const rows = await dbOf(c.env).select().from(leads).where(eq(leads.organizationId, c.get("organizationId"))).orderBy(desc(leads.createdAt));
+    return c.json(rows);
+  });
+
+  app.post("/api/leads/:id/convert", async (c) => {
+    if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
+    const parsed = z.object({ mode: z.enum(["client", "job"]) }).safeParse(await c.req.json());
+    if (!parsed.success) return c.json({ error: "Choose client or job." }, 400);
+    const result = await convertLead(dbOf(c.env), c.get("organizationId"), c.req.param("id"), parsed.data.mode);
+    if (!result) return c.json({ error: "Lead not found." }, 404);
+    return c.json(result);
+  });
+
+  app.get("/api/public/forms/:slug", async (c) => {
+    const payload = await publicFormPayload(dbOf(c.env), c.req.param("slug"), c.env);
+    if (!payload) return c.json({ error: "This page is not available." }, 404);
+    return c.json(payload);
+  });
+
+  app.get("/api/public/forms/:slug/hero", async (c) => {
+    const row = await dbOf(c.env).select().from(forms).where(eq(forms.slug, c.req.param("slug"))).get();
+    if (!row || !row.published) return c.json({ error: "Not found." }, 404);
+    return heroResponse(c.env, row);
+  });
+
+  app.post("/api/public/forms/:slug/submit", async (c) => {
+    const db = dbOf(c.env);
+    const form = await db.select().from(forms).where(eq(forms.slug, c.req.param("slug"))).get();
+    if (!form || !form.published) return c.json({ error: "This page is not available." }, 404);
+    const parsed = z
+      .object({
+        values: z.record(z.string(), z.string()),
+        turnstileToken: z.string().optional().default(""),
+        utmSource: z.string().optional().default(""),
+        utmMedium: z.string().optional().default(""),
+        utmCampaign: z.string().optional().default(""),
+        referrer: z.string().optional().default(""),
+        pageUrl: z.string().optional().default(""),
+        source: z.string().optional().default(""),
+      })
+      .safeParse(await c.req.json());
+    if (!parsed.success) return c.json({ error: "Check the form and try again." }, 400);
+    const ok = await verifyTurnstile(c.env, parsed.data.turnstileToken, c.req.header("CF-Connecting-IP"));
+    if (!ok) return c.json({ error: "Please complete the anti-spam check." }, 400);
+    const values = parsed.data.values;
+    if (!(values.name || "").trim() || !(values.phone || "").trim()) return c.json({ error: "Name and phone are required." }, 400);
+    const stamp = nowIso();
+    const id = newId("led");
+    const custom: Record<string, string> = {};
+    for (const field of parseFields(form.fieldsJson)) {
+      if (!["name", "phone", "email", "service", "message"].includes(field.id)) custom[field.id] = values[field.id] || "";
+    }
+    await db.insert(leads).values({
+      id,
+      organizationId: form.organizationId,
+      formId: form.id,
+      name: (values.name || "").trim(),
+      phone: (values.phone || "").trim(),
+      email: (values.email || "").trim(),
+      service: (values.service || "").trim(),
+      message: (values.message || "").trim(),
+      customJson: JSON.stringify(custom),
+      source: parsed.data.source || parsed.data.utmSource || "form",
+      utmSource: parsed.data.utmSource,
+      utmMedium: parsed.data.utmMedium,
+      utmCampaign: parsed.data.utmCampaign,
+      referrer: parsed.data.referrer,
+      pageUrl: parsed.data.pageUrl,
+      status: "new",
+      createdAt: stamp,
+    });
+    const org = await db.select().from(organizations).where(eq(organizations.id, form.organizationId)).get();
+    const brand = await db.select().from(branding).where(eq(branding.organizationId, form.organizationId)).get();
+    const alert = await alertOwnerOfLead(
+      c.env,
+      c.env.LEAD_ALERT_TO || brand?.email || "",
+      `New lead from ${form.title}`,
+      `${values.name} · ${values.phone}\n${values.service || ""}\n${values.message || ""}`,
+    );
+    return c.json({ ok: true, emailAlert: alert, sms: proAlertStub(org?.plan ?? "team", "sms"), whatsapp: proAlertStub(org?.plan ?? "team", "whatsapp") });
+  });
+}
+
+async function heroResponse(env: { UPLOADS?: R2Bucket }, row: { heroKey: string | null; heroDataUrl: string | null }) {
+  if (row.heroKey && env.UPLOADS) {
+    const object = await env.UPLOADS.get(row.heroKey);
+    if (object) return new Response(object.body, { headers: { "Content-Type": object.httpMetadata?.contentType || "image/jpeg" } });
+  }
+  if (row.heroDataUrl?.startsWith("data:")) {
+    const [meta, b64] = row.heroDataUrl.split(",");
+    const contentType = meta.slice(5).split(";")[0] || "image/jpeg";
+    const binary = atob(b64 ?? "");
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return new Response(bytes, { headers: { "Content-Type": contentType } });
+  }
+  return new Response("Not found", { status: 404 });
 }

@@ -410,6 +410,51 @@ export const reviewRequests = sqliteTable(
   (table) => [index("review_requests_job").on(table.jobId), index("review_requests_org").on(table.organizationId)],
 );
 
+export const forms = sqliteTable(
+  "forms",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id").notNull(),
+    slug: text("slug").notNull().unique(),
+    title: text("title").notNull(),
+    headline: text("headline").notNull().default(""),
+    offerText: text("offer_text").notNull().default(""),
+    heroKey: text("hero_key"),
+    heroDataUrl: text("hero_data_url"),
+    fieldsJson: text("fields_json").notNull().default("[]"),
+    published: integer("published", { mode: "boolean" }).notNull().default(true),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [index("forms_org").on(table.organizationId)],
+);
+
+export const leads = sqliteTable(
+  "leads",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id").notNull(),
+    formId: text("form_id").notNull(),
+    name: text("name").notNull().default(""),
+    phone: text("phone").notNull().default(""),
+    email: text("email").notNull().default(""),
+    service: text("service").notNull().default(""),
+    message: text("message").notNull().default(""),
+    customJson: text("custom_json").notNull().default("{}"),
+    source: text("source").notNull().default(""),
+    utmSource: text("utm_source").notNull().default(""),
+    utmMedium: text("utm_medium").notNull().default(""),
+    utmCampaign: text("utm_campaign").notNull().default(""),
+    referrer: text("referrer").notNull().default(""),
+    pageUrl: text("page_url").notNull().default(""),
+    status: text("status").notNull().default("new"),
+    clientId: text("client_id"),
+    jobId: text("job_id"),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [index("leads_org").on(table.organizationId), index("leads_form").on(table.formId)],
+);
+
 export const jobReviewComments = sqliteTable(
   "job_review_comments",
   {

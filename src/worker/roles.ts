@@ -22,6 +22,8 @@ export const OFFICE_PREFIXES = [
   "/api/team",
   "/api/organization",
   "/api/reviews",
+  "/api/forms",
+  "/api/leads",
 ];
 
 export function technicianBlocked(path: string, method: string) {
