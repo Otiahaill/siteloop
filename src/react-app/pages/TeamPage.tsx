@@ -84,7 +84,7 @@ export function TeamPage() {
       {createdUrl && shares ? (
         <section className="card stack">
           <h3>INVITE LINK</h3>
-          <p className="muted">This one-time link expires in 7 days. Copy it or share it now. Sending from Site Loop comes later.</p>
+          <p className="muted">This invitation expires in 7 days. Copy it or share it now. Sending from Site Loop comes later.</p>
           <input className="mono" readOnly value={createdUrl} />
           <div className="toolbar">
             <button
@@ -166,7 +166,7 @@ export function TeamPage() {
             </label>
             <label className="field">
               <span>Email</span>
-              <input name="email" type="email" />
+              <input name="email" type="email" required />
             </label>
             <label className="field">
               <span>Trade (technicians)</span>

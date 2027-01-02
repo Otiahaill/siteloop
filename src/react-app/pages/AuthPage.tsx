@@ -1,5 +1,6 @@
-import { useState, type FormEvent } from "react";
-import { post } from "../api";
+import { useEffect, useState, type FormEvent } from "react";
+import { get, post } from "../api";
+import { apiUrl } from "../lib/api-base";
 import { HemprodMark } from "../components/Marks";
 import { useSession } from "../session";
 import { useTheme } from "../theme";
@@ -10,6 +11,13 @@ export function AuthPage() {
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [googleEnabled, setGoogleEnabled] = useState(false);
+
+  useEffect(() => {
+    void get<{ google: boolean }>("/api/auth/providers")
+      .then((providers) => setGoogleEnabled(Boolean(providers.google)))
+      .catch(() => setGoogleEnabled(false));
+  }, []);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -101,6 +109,29 @@ export function AuthPage() {
             <button className="btn btn-primary" disabled={busy} type="submit">
               {mode === "signin" ? "Sign in" : "Create isolated workspace"}
             </button>
+            {googleEnabled ? (
+              <button
+                className="btn"
+                disabled={busy}
+                type="button"
+                onClick={() => {
+                  void fetch(apiUrl("/api/auth/sign-in/social"), {
+                    method: "POST",
+                    credentials: "include",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ provider: "google", callbackURL: "/" }),
+                  })
+                    .then(async (response) => {
+                      const data = (await response.json()) as { url?: string; message?: string };
+                      if (!response.ok || !data.url) throw new Error(data.message || "Google sign-in is unavailable.");
+                      window.location.href = data.url;
+                    })
+                    .catch((err) => setError(err instanceof Error ? err.message : "Google sign-in is unavailable."));
+                }}
+              >
+                Continue with Google
+              </button>
+            ) : null}
             <button className="btn" disabled={busy} type="button" onClick={() => void demo()}>
               Sign in as Hemprod Demo
             </button>

@@ -1,8 +1,9 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import type { InviteRole, MemberRole, SeatUsage, TeamInvite, TeamMember } from "../shared/types";
-import { hashPassword, newId, randomToken, sha256Hex } from "./crypto";
-import { invites, memberships, organizations, technicians, users } from "./db/schema";
+import { hashPassword as hashBetterPassword } from "better-auth/crypto";
+import { newId, sha256Hex } from "./crypto";
+import { accounts, invitations, invites, memberships, organizations, technicians, users } from "./db/schema";
 
 type Db = DrizzleD1Database<Record<string, never>>;
 
@@ -17,8 +18,8 @@ export async function seatUsage(db: Db, organizationId: string): Promise<SeatUsa
   const members = await db.select().from(memberships).where(eq(memberships.organizationId, organizationId));
   const pending = await db
     .select()
-    .from(invites)
-    .where(and(eq(invites.organizationId, organizationId), isNull(invites.acceptedAt), isNull(invites.revokedAt)));
+    .from(invitations)
+    .where(and(eq(invitations.organizationId, organizationId), eq(invitations.status, "pending")));
   const livePending = pending.filter((row) => row.expiresAt >= nowIso());
   const seatLimit = org?.seatLimit ?? 5;
   const extraSeats = org?.extraSeats ?? 0;
@@ -56,13 +57,13 @@ export async function listTeam(db: Db, organizationId: string): Promise<TeamMemb
 export async function listInvites(db: Db, organizationId: string): Promise<TeamInvite[]> {
   const rows = await db
     .select()
-    .from(invites)
-    .where(and(eq(invites.organizationId, organizationId), isNull(invites.acceptedAt), isNull(invites.revokedAt)));
+    .from(invitations)
+    .where(and(eq(invitations.organizationId, organizationId), eq(invitations.status, "pending")));
   return rows
     .filter((row) => row.expiresAt >= nowIso())
     .map((row) => ({
       id: row.id,
-      role: row.role as InviteRole,
+      role: (row.role || "technician") as InviteRole,
       name: row.name,
       phone: row.phone,
       email: row.email,
@@ -89,8 +90,8 @@ export async function createInvite(
   if (input.role === "manager" && input.actorRole !== "owner") {
     return { ok: false as const, error: "Only the owner can invite a manager.", status: 403 as const };
   }
-  if (!input.phone && !input.email) {
-    return { ok: false as const, error: "Add a phone number or an email address.", status: 400 as const };
+  if (!input.email) {
+    return { ok: false as const, error: "Add an email address for the invitation.", status: 400 as const };
   }
   const usage = await seatUsage(db, input.organizationId);
   if (usage.seatsUsed + usage.pendingInvites >= usage.seatsTotal) {
@@ -126,23 +127,22 @@ export async function createInvite(
     }
   }
 
-  const token = randomToken();
   const stamp = nowIso();
   const expires = new Date(Date.now() + INVITE_DAYS * 24 * 60 * 60 * 1000).toISOString();
   const id = newId("inv");
-  await db.insert(invites).values({
+  await db.insert(invitations).values({
     id,
     organizationId: input.organizationId,
-    role: input.role,
-    name: input.name,
-    phone: input.phone,
     email: input.email,
-    trade: input.trade,
-    technicianId,
-    tokenHash: await sha256Hex(token),
-    createdBy: input.createdBy,
+    role: input.role,
+    status: "pending",
     expiresAt: expires,
     createdAt: stamp,
+    inviterId: input.createdBy,
+    name: input.name,
+    phone: input.phone,
+    trade: input.trade,
+    technicianId,
   });
   return {
     ok: true as const,
@@ -155,12 +155,43 @@ export async function createInvite(
       trade: input.trade,
       expiresAt: expires,
       createdAt: stamp,
-      token,
+      token: id,
     },
   };
 }
 
 export async function readInvite(db: Db, token: string) {
+  const invitation = await db.select().from(invitations).where(eq(invitations.id, token)).get();
+  if (invitation) {
+    if (invitation.status === "canceled" || invitation.status === "rejected") {
+      return { ok: false as const, error: "This invite was revoked.", status: 410 as const };
+    }
+    if (invitation.status === "accepted") return { ok: false as const, error: "This invite has already been used.", status: 410 as const };
+    if (invitation.expiresAt < nowIso()) return { ok: false as const, error: "This invite has expired.", status: 410 as const };
+    const org = await db.select().from(organizations).where(eq(organizations.id, invitation.organizationId)).get();
+    return {
+      ok: true as const,
+      invite: {
+        name: invitation.name,
+        role: invitation.role || "technician",
+        phone: invitation.phone,
+        email: invitation.email,
+        organizationName: org?.name ?? "Site Loop",
+        expiresAt: invitation.expiresAt,
+      },
+      row: {
+        id: invitation.id,
+        organizationId: invitation.organizationId,
+        role: invitation.role || "technician",
+        name: invitation.name,
+        phone: invitation.phone,
+        email: invitation.email,
+        trade: invitation.trade,
+        technicianId: invitation.technicianId,
+        source: "invitation" as const,
+      },
+    };
+  }
   const tokenHash = await sha256Hex(token);
   const invite = await db.select().from(invites).where(eq(invites.tokenHash, tokenHash)).get();
   if (!invite) return { ok: false as const, error: "This invite link is not valid.", status: 404 as const };
@@ -178,7 +209,7 @@ export async function readInvite(db: Db, token: string) {
       organizationName: org?.name ?? "Site Loop",
       expiresAt: invite.expiresAt,
     },
-    row: invite,
+    row: { ...invite, source: "legacy" as const },
   };
 }
 
@@ -205,13 +236,25 @@ export async function acceptInvite(
 
   const stamp = nowIso();
   const userId = newId("usr");
+  const passwordHash = await hashBetterPassword(input.password);
   await db.insert(users).values({
     id: userId,
     email,
     phone,
     name: invite.name,
-    passwordHash: await hashPassword(input.password),
+    passwordHash,
+    emailVerified: true,
     createdAt: stamp,
+    updatedAt: stamp,
+  });
+  await db.insert(accounts).values({
+    id: `acc_${userId}`,
+    accountId: userId,
+    providerId: "credential",
+    userId,
+    password: passwordHash,
+    createdAt: stamp,
+    updatedAt: stamp,
   });
   await db.insert(memberships).values({
     id: newId("mem"),
@@ -227,9 +270,10 @@ export async function acceptInvite(
       .set({ userId, email, phone, updatedAt: stamp })
       .where(and(eq(technicians.id, invite.technicianId), eq(technicians.organizationId, invite.organizationId)));
   }
-  await db
-    .update(invites)
-    .set({ acceptedAt: stamp, acceptedBy: userId })
-    .where(eq(invites.id, invite.id));
-  return { ok: true as const, userId, organizationId: invite.organizationId, role: invite.role };
+  if (invite.source === "legacy") {
+    await db.update(invites).set({ acceptedAt: stamp, acceptedBy: userId }).where(eq(invites.id, invite.id));
+  } else {
+    await db.update(invitations).set({ status: "accepted" }).where(eq(invitations.id, invite.id));
+  }
+  return { ok: true as const, userId, organizationId: invite.organizationId, role: invite.role, email, password: input.password };
 }

@@ -8,6 +8,8 @@ export const organizations = sqliteTable("organizations", {
   plan: text("plan").notNull().default("team"),
   seatLimit: integer("seat_limit").notNull().default(5),
   extraSeats: integer("extra_seats").notNull().default(0),
+  logo: text("logo"),
+  metadata: text("metadata"),
   createdAt: text("created_at").notNull(),
 });
 
@@ -16,8 +18,11 @@ export const users = sqliteTable("users", {
   email: text("email").notNull().unique(),
   phone: text("phone").notNull().default(""),
   name: text("name").notNull(),
-  passwordHash: text("password_hash").notNull(),
+  passwordHash: text("password_hash").notNull().default(""),
+  emailVerified: integer("email_verified", { mode: "boolean" }).notNull().default(true),
+  image: text("image"),
   createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull().default(""),
 });
 
 export const memberships = sqliteTable(
@@ -34,6 +39,75 @@ export const memberships = sqliteTable(
     uniqueIndex("memberships_org_user").on(table.organizationId, table.userId),
     index("memberships_org").on(table.organizationId),
   ],
+);
+
+export const authSessions = sqliteTable(
+  "auth_session",
+  {
+    id: text("id").primaryKey(),
+    expiresAt: text("expires_at").notNull(),
+    token: text("token").notNull().unique(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+    ipAddress: text("ip_address"),
+    userAgent: text("user_agent"),
+    userId: text("user_id").notNull(),
+    activeOrganizationId: text("active_organization_id"),
+    activeTeamId: text("active_team_id"),
+  },
+  (table) => [index("auth_session_user").on(table.userId)],
+);
+
+export const accounts = sqliteTable(
+  "account",
+  {
+    id: text("id").primaryKey(),
+    accountId: text("account_id").notNull(),
+    providerId: text("provider_id").notNull(),
+    userId: text("user_id").notNull(),
+    accessToken: text("access_token"),
+    refreshToken: text("refresh_token"),
+    idToken: text("id_token"),
+    accessTokenExpiresAt: text("access_token_expires_at"),
+    refreshTokenExpiresAt: text("refresh_token_expires_at"),
+    scope: text("scope"),
+    password: text("password"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [index("account_user").on(table.userId), uniqueIndex("account_provider").on(table.providerId, table.accountId)],
+);
+
+export const verifications = sqliteTable(
+  "verification",
+  {
+    id: text("id").primaryKey(),
+    identifier: text("identifier").notNull(),
+    value: text("value").notNull(),
+    expiresAt: text("expires_at").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [index("verification_identifier").on(table.identifier)],
+);
+
+export const invitations = sqliteTable(
+  "invitation",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id").notNull(),
+    email: text("email").notNull(),
+    role: text("role"),
+    status: text("status").notNull(),
+    expiresAt: text("expires_at").notNull(),
+    createdAt: text("created_at").notNull(),
+    inviterId: text("inviter_id").notNull(),
+    name: text("name").notNull().default(""),
+    phone: text("phone").notNull().default(""),
+    trade: text("trade").notNull().default(""),
+    technicianId: text("technician_id"),
+  },
+  (table) => [index("invitation_org").on(table.organizationId), index("invitation_email").on(table.email)],
 );
 
 export const sessions = sqliteTable(

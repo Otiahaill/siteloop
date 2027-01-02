@@ -86,7 +86,9 @@ export async function ensureHemprodSeed(db: Db): Promise<void> {
     phone: "+254 700 111 222",
     name: "John Mains",
     passwordHash: DEMO_HASH,
+    emailVerified: true,
     createdAt: now,
+    updatedAt: now,
   });
 
   await db.insert(memberships).values({
@@ -481,7 +483,7 @@ async function insertIgnoreUser(
   if (existing) return;
   const emailTaken = await db.select().from(users).where(eq(users.email, row.email)).get();
   if (emailTaken) return;
-  await db.insert(users).values({ ...row, passwordHash: DEMO_HASH });
+  await db.insert(users).values({ ...row, passwordHash: DEMO_HASH, emailVerified: true, updatedAt: row.createdAt });
 }
 
 export async function ensureHemprodTeam(db: Db): Promise<void> {
