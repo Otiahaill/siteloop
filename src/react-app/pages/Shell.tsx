@@ -7,6 +7,7 @@ import {
   LayoutDashboard,
   MoreHorizontal,
   Palette,
+  Star,
   UserPlus,
   Wrench,
 } from "lucide-react";
@@ -24,6 +25,7 @@ const desktopLinks = [
   { to: "/clients", label: "Clients", icon: Building2 },
   { to: "/crew", label: "Technicians", icon: Wrench },
   { to: "/team", label: "Team", icon: UserPlus },
+  { to: "/reviews", label: "Reviews", icon: Star },
   { to: "/brand", label: "Brand Studio", icon: Palette },
 ];
 

@@ -31,6 +31,18 @@ import {
   technicianIdForUser,
 } from "./proof";
 import { isOffice, isOwner } from "./roles";
+import {
+  exchangeGoogleCode,
+  googleAuthUrl,
+  googleBusinessStatus,
+  listGoogleAccounts,
+  listGoogleLocations,
+  listGoogleReviews,
+  replyToGoogleReview,
+  storeGoogleTokens,
+} from "./google-business";
+import { googleBusinessConnections } from "./db/schema";
+import { googleBusinessReady, listWorkspaceReviews, recordReviewRequest, saveGoogleConnection, type ReviewsEnv } from "./reviews";
 import { acceptInvite, createInvite, listInvites, listTeam, readInvite, seatUsage } from "./team";
 
 type Db = DrizzleD1Database<Record<string, never>>;
@@ -45,7 +57,7 @@ type AppEnv = {
 };
 
 type Helpers = {
-  dbOf: (env: AuthEnv) => Db;
+  dbOf: (env: AuthEnv & ReviewsEnv) => Db;
   nowIso: () => string;
 };
 
@@ -548,5 +560,101 @@ export function registerTeamProofRoutes(app: Hono<AppEnv>, helpers: Helpers) {
       .where(and(eq(technicians.id, techId), eq(technicians.organizationId, org)));
     const tech = await db.select().from(technicians).where(eq(technicians.id, techId)).get();
     return c.json({ technician: tech ? mapTechnician(tech) : null });
+  });
+
+  app.get("/api/reviews", async (c) => {
+    if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
+    const url = new URL(c.req.url);
+    const rating = Number(url.searchParams.get("rating") || "");
+    const payload = await listWorkspaceReviews(dbOf(c.env), c.get("organizationId"), {
+      rating: rating >= 1 && rating <= 5 ? rating : undefined,
+      technicianId: url.searchParams.get("technicianId") || undefined,
+      from: url.searchParams.get("from") || undefined,
+      to: url.searchParams.get("to") || undefined,
+      source: url.searchParams.get("source") || undefined,
+    });
+    const connection = await dbOf(c.env)
+      .select()
+      .from(googleBusinessConnections)
+      .where(eq(googleBusinessConnections.organizationId, c.get("organizationId")))
+      .get();
+    return c.json({
+      ...payload,
+      google: {
+        ...googleBusinessStatus(c.env),
+        connected: Boolean(connection?.refreshTokenEnc || connection?.accessTokenEnc),
+        accountName: connection?.accountName ?? "",
+        locationName: connection?.locationName ?? "",
+        locationTitle: connection?.locationTitle ?? "",
+      },
+    });
+  });
+
+  app.post("/api/reviews/requests", async (c) => {
+    if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
+    const parsed = z.object({ jobId: z.string(), channel: z.enum(["whatsapp", "sms", "email", "copy"]) }).safeParse(await c.req.json());
+    if (!parsed.success) return c.json({ error: "Choose a job and a share channel." }, 400);
+    await recordReviewRequest(dbOf(c.env), c.get("organizationId"), parsed.data.jobId, parsed.data.channel, c.get("userId"));
+    return c.json({ ok: true });
+  });
+
+  app.get("/api/reviews/google/connect", async (c) => {
+    if (!isOwner(c.get("role"))) return c.json({ error: "Only the owner can connect Google." }, 403);
+    if (!googleBusinessReady(c.env)) return c.json({ error: "Connect Google (coming soon)", enabled: false }, 409);
+    const origin = new URL(c.req.url).origin;
+    return c.redirect(googleAuthUrl(c.env, origin, c.get("organizationId")));
+  });
+
+  app.get("/api/reviews/google/callback", async (c) => {
+    if (!isOwner(c.get("role"))) return c.json({ error: "Only the owner can connect Google." }, 403);
+    if (!googleBusinessReady(c.env)) return c.redirect("/reviews");
+    const code = c.req.query("code");
+    const state = c.req.query("state");
+    if (!code || state !== c.get("organizationId")) return c.redirect("/reviews?google=error");
+    try {
+      const tokens = await exchangeGoogleCode(c.env, new URL(c.req.url).origin, code);
+      await storeGoogleTokens(dbOf(c.env), c.env, c.get("organizationId"), c.get("userId"), tokens);
+      return c.redirect("/reviews?google=connected");
+    } catch {
+      return c.redirect("/reviews?google=error");
+    }
+  });
+
+  app.get("/api/reviews/google/accounts", async (c) => {
+    if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
+    if (!googleBusinessReady(c.env)) return c.json({ accounts: [], locations: [] });
+    const accounts = await listGoogleAccounts(dbOf(c.env), c.env, c.get("organizationId"));
+    const account = c.req.query("account") || accounts[0]?.name || "";
+    const locations = account ? await listGoogleLocations(dbOf(c.env), c.env, c.get("organizationId"), account) : [];
+    return c.json({ accounts, locations });
+  });
+
+  app.post("/api/reviews/google/location", async (c) => {
+    if (!isOwner(c.get("role"))) return c.json({ error: "Only the owner can choose the Google location." }, 403);
+    const parsed = z
+      .object({ accountName: z.string(), locationName: z.string(), locationTitle: z.string().optional().default("") })
+      .safeParse(await c.req.json());
+    if (!parsed.success) return c.json({ error: "Choose an account and a location." }, 400);
+    await saveGoogleConnection(dbOf(c.env), c.get("organizationId"), parsed.data);
+    return c.json({ ok: true });
+  });
+
+  app.get("/api/reviews/google", async (c) => {
+    if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
+    if (!googleBusinessReady(c.env)) return c.json({ source: "disabled", reviews: [] });
+    return c.json(await listGoogleReviews(dbOf(c.env), c.env, c.get("organizationId")));
+  });
+
+  app.post("/api/reviews/google/reply", async (c) => {
+    if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
+    if (!googleBusinessReady(c.env)) return c.json({ error: "Connect Google (coming soon)" }, 409);
+    const parsed = z.object({ reviewName: z.string(), comment: z.string().min(1).max(4000) }).safeParse(await c.req.json());
+    if (!parsed.success) return c.json({ error: "Write a reply first." }, 400);
+    try {
+      const reply = await replyToGoogleReview(dbOf(c.env), c.env, c.get("organizationId"), parsed.data.reviewName, parsed.data.comment.trim());
+      return c.json({ ok: true, reply });
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : "Could not reply." }, 502);
+    }
   });
 }

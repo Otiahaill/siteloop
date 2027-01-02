@@ -17,6 +17,7 @@ import { TeamPage } from "./pages/TeamPage";
 import { JoinPage } from "./pages/JoinPage";
 import { ClientReportPage } from "./pages/ClientReportPage";
 import { TechnicianApp } from "./pages/TechnicianApp";
+import { ReviewsPage } from "./pages/ReviewsPage";
 import { CacheProvider } from "./cache-context";
 import { useAppIdentity } from "./app-identity";
 
@@ -40,6 +41,7 @@ function Gate() {
         <Route path="/clients/:id" element={<ClientDetailPage />} />
         <Route path="/crew" element={<CrewPage />} />
         <Route path="/team" element={<TeamPage />} />
+        <Route path="/reviews" element={<ReviewsPage />} />
         <Route path="/brand" element={role === "owner" ? <BrandStudioPage /> : <Navigate to="/" replace />} />
         <Route path="/more" element={<MorePage />} />
         <Route path="*" element={<Navigate to="/" replace />} />

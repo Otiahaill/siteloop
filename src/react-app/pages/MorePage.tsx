@@ -37,6 +37,9 @@ export function MorePage() {
         <Link className="btn" to="/team">
           Team & seats
         </Link>
+        <Link className="btn" to="/reviews">
+          Reviews
+        </Link>
         <button className="btn" type="button" disabled>
           JobProof · coming soon
         </button>

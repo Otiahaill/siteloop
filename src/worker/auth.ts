@@ -53,6 +53,8 @@ export type AuthEnv = Env & {
   BETTER_AUTH_URL?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
+  GOOGLE_BUSINESS_REVIEWS?: string;
+  GBP_TOKEN_SECRET?: string;
 };
 
 export function googleConfigured(env: AuthEnv) {

@@ -126,6 +126,12 @@ a { color: inherit; text-decoration: none; }
 .spread { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
 .muted { color: var(--muted); }
 .kpi { font-size: 28px; font-weight: 700; letter-spacing: -0.04em; }
+.dash-summary { display: none; padding: 4px 16px; }
+.dash-summary .dash-row { display: flex; }
+.dash-row { display: flex; justify-content: space-between; gap: 12px; align-items: center; min-height: 44px; border-bottom: 1px solid var(--line); }
+.dash-row:last-child { border-bottom: 0; }
+.dash-row span { color: var(--muted); }
+.dash-row strong { font-size: 16px; }
 
 .btn, .icon-btn {
   border: 1px solid var(--line);
@@ -279,6 +285,10 @@ a.inline-link { color: var(--amber); font-weight: 600; }
     min-height: 40px;
   }
   .page-title { font-size: 26px; }
+  .dash-summary { display: block; }
+  .dash-kpis { display: none; }
+  .dash-actions .toolbar { gap: 6px; }
+  .dash-actions .btn { min-height: 40px; padding: 6px 10px; }
   .bottom-nav { display: none !important; }
   .main { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
   .mobile-generate { display: flex; position: static; width: 100%; justify-content: center; margin-top: 8px; }

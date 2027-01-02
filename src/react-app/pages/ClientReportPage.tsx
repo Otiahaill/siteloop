@@ -91,7 +91,7 @@ export function ClientReportPage() {
       <main>
         <section className="done">
           <h1>✓ Your job is complete</h1>
-          <p>Thank you for choosing {report.business}.</p>
+          <p>Thank you for choosing {report.business.split(" ")[0]}.</p>
         </section>
         <section>
           <h2>{report.title}</h2>
