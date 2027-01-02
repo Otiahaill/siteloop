@@ -12,6 +12,7 @@ import { mapBranding, mapClient, mapDocument, mapJob, mapMedia, mapNote, mapTech
 import {
   branding,
   clients,
+  documentApprovals,
   documents,
   jobAssignments,
   jobs,
@@ -979,7 +980,7 @@ const lineItemSchema = z.object({
 const documentSchema = z.object({
   type: z.enum(["letterhead", "quotation", "invoice", "job_card", "certificate"]),
   template: z.enum(["A", "B", "C", "D", "E"]).optional(),
-  status: z.enum(["draft", "sent", "approved", "paid", "overdue"]).optional(),
+  status: z.enum(["draft", "sent", "approved", "declined", "paid", "overdue"]).optional(),
   jobId: z.string().nullable().optional(),
   clientId: z.string().nullable().optional(),
   title: z.string().optional(),
@@ -1132,7 +1133,21 @@ app.get("/api/documents/:id", async (c) => {
         .where(and(eq(jobs.id, row.jobId), eq(jobs.organizationId, org)))
         .get()
     : null;
-  return c.json(mapDocument(row, { client: client ? mapClient(client) : null, job: job ? mapJob(job) : null }));
+  const approval = await db
+    .select()
+    .from(documentApprovals)
+    .where(eq(documentApprovals.documentId, row.id))
+    .orderBy(desc(documentApprovals.createdAt))
+    .get();
+  return c.json(
+    mapDocument(row, {
+      client: client ? mapClient(client) : null,
+      job: job ? mapJob(job) : null,
+      approval: approval
+        ? { decision: approval.decision, clientName: approval.clientName, note: approval.note, createdAt: approval.createdAt }
+        : null,
+    }),
+  );
 });
 
 app.patch("/api/documents/:id", async (c) => {
@@ -1230,6 +1245,7 @@ app.post("/api/documents/:id/duplicate", async (c) => {
     id,
     number,
     status: "draft",
+    publicToken: null,
     title: `${existing.title} (copy)`,
     createdAt: stamp,
     updatedAt: stamp,
@@ -1262,6 +1278,7 @@ app.post("/api/documents/:id/convert", async (c) => {
     number,
     type: "invoice",
     status: "draft",
+    publicToken: null,
     invoiceKind: "tax",
     title: existing.title.replace(/quotation/i, "Invoice") || `Invoice ${number}`,
     issueDate,

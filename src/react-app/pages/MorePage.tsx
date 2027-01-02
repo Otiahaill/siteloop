@@ -40,9 +40,9 @@ export function MorePage() {
         <Link className="btn" to="/reviews">
           Reviews
         </Link>
-        <button className="btn" type="button" disabled>
-          JobProof · coming soon
-        </button>
+        <Link className="btn" to="/job-proof">
+          JobProof
+        </Link>
         <Link className="btn" to="/forms">
           Forms
         </Link>

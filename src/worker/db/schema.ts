@@ -264,6 +264,7 @@ export const documents = sqliteTable(
     technicianLead: text("technician_lead").notNull().default(""),
     clientRepresentative: text("client_representative").notNull().default(""),
     lineItems: text("line_items").notNull().default("[]"),
+    publicToken: text("public_token"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
@@ -272,6 +273,7 @@ export const documents = sqliteTable(
     index("documents_org").on(table.organizationId),
     index("documents_org_type").on(table.organizationId, table.type),
     index("documents_org_status").on(table.organizationId, table.status),
+    uniqueIndex("documents_public_token").on(table.publicToken),
   ],
 );
 
@@ -408,6 +410,20 @@ export const reviewRequests = sqliteTable(
     createdAt: text("created_at").notNull(),
   },
   (table) => [index("review_requests_job").on(table.jobId), index("review_requests_org").on(table.organizationId)],
+);
+
+export const documentApprovals = sqliteTable(
+  "document_approvals",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id").notNull(),
+    documentId: text("document_id").notNull(),
+    decision: text("decision").notNull(),
+    clientName: text("client_name").notNull().default(""),
+    note: text("note").notNull().default(""),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [index("document_approvals_doc").on(table.documentId)],
 );
 
 export const forms = sqliteTable(

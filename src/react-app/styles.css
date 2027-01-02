@@ -990,6 +990,20 @@ input, textarea, select { touch-action: manipulation; }
 .client-report .star { font-size: 32px; border: 0; background: none; color: #d97706; padding: 2px 5px; min-width: 44px; min-height: 44px; }
 .client-report .contact { display: flex; align-items: center; justify-content: center; }
 .client-report .wa { background: #128c4a; color: #fff; border-color: transparent; }
+.public-doc main { max-width: 860px; }
+.public-doc .preview-shell { padding: 8px; }
+.public-doc .field input, .public-doc .field textarea { min-height: 44px; }
+.public-lines { display: grid; gap: 8px; }
+.public-line { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+.public-line span { min-width: 0; }
+.share-panel .toolbar { flex-wrap: wrap; }
+.share-panel .share-url { margin: 0; overflow-wrap: anywhere; word-break: break-word; }
+.public-doc .a4-clip { width: min(100%, calc(210mm * 0.72)); height: calc(297mm * 0.72); }
+.public-doc .a4-clip .a4-page { transform: scale(0.72); }
+@media (max-width: 980px) {
+  .public-doc .a4-clip { width: min(100%, calc(210mm * 0.42)); height: calc(297mm * 0.42); }
+  .public-doc .a4-clip .a4-page { transform: scale(0.42); }
+}
 .photo-dialog { border: 0; border-radius: 14px; padding: 10px; background: var(--card); max-width: 96vw; }
 .photo-dialog img { max-width: 100%; max-height: 72vh; aspect-ratio: auto; }
 

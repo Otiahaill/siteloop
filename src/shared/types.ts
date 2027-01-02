@@ -1,7 +1,7 @@
 export type JobStatus = "lead" | "quoted" | "in_progress" | "completed" | "paid";
 export type JobPriority = "low" | "normal" | "high";
 export type DocumentType = "letterhead" | "quotation" | "invoice" | "job_card" | "certificate";
-export type DocumentStatus = "draft" | "sent" | "approved" | "paid" | "overdue";
+export type DocumentStatus = "draft" | "sent" | "approved" | "declined" | "paid" | "overdue";
 export type DocumentTemplate = "A" | "B" | "C" | "D" | "E";
 export type InvoiceKind = "tax" | "proforma";
 export type LetterheadMode = "letter" | "blank";
@@ -230,10 +230,12 @@ export type DocumentRecord = {
   technicianLead: string;
   clientRepresentative: string;
   lineItems: LineItem[];
+  publicToken?: string | null;
   createdAt: string;
   updatedAt: string;
   client?: Client | null;
   job?: Job | null;
+  approval?: { decision: string; clientName: string; note: string; createdAt: string } | null;
 };
 
 export type DashboardPayload = {
@@ -246,7 +248,7 @@ export type DashboardPayload = {
 
 export const JOB_STATUSES: JobStatus[] = ["lead", "quoted", "in_progress", "completed", "paid"];
 export const DOCUMENT_TYPES: DocumentType[] = ["letterhead", "quotation", "invoice", "job_card", "certificate"];
-export const DOCUMENT_STATUSES: DocumentStatus[] = ["draft", "sent", "approved", "paid", "overdue"];
+export const DOCUMENT_STATUSES: DocumentStatus[] = ["draft", "sent", "approved", "declined", "paid", "overdue"];
 export const TEMPLATES: DocumentTemplate[] = ["A", "B", "C", "D", "E"];
 
 export const JOB_STATUS_LABEL: Record<JobStatus, string> = {
@@ -269,6 +271,7 @@ export const DOCUMENT_STATUS_LABEL: Record<DocumentStatus, string> = {
   draft: "Draft",
   sent: "Sent",
   approved: "Approved",
+  declined: "Declined",
   paid: "Paid",
   overdue: "Overdue",
 };

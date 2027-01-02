@@ -12,7 +12,7 @@ export function DocBadge({ status }: { status: DocumentStatus }) {
   const tone =
     status === "paid" || status === "approved"
       ? "badge-emerald"
-      : status === "overdue"
+      : status === "overdue" || status === "declined"
         ? "badge-danger"
         : status === "sent"
           ? "badge-steel"
