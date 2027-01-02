@@ -46,11 +46,11 @@ export function AuthPage() {
     }
   }
 
-  async function demo() {
+  async function demo(workspace?: "leeds") {
     setBusy(true);
     setError("");
     try {
-      await post("/api/auth/demo");
+      await post("/api/auth/demo", workspace ? { workspace } : {});
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Demo sign-in failed");
@@ -134,6 +134,9 @@ export function AuthPage() {
             ) : null}
             <button className="btn" disabled={busy} type="button" onClick={() => void demo()}>
               Sign in as Hemprod Demo
+            </button>
+            <button className="btn" disabled={busy} type="button" onClick={() => void demo("leeds")}>
+              Sign in as Leeds Demo
             </button>
             <button className="btn btn-ghost" type="button" onClick={() => setMode(mode === "signin" ? "signup" : "signin")}>
               {mode === "signin" ? "Need a new workspace? Sign up" : "Already have an account? Sign in"}

@@ -48,8 +48,16 @@ export function TechnicianApp() {
   const [phoneDraft, setPhoneDraft] = useState("");
   const [notice, setNotice] = useState("");
   const today = useMemo(
-    () => new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }).toUpperCase(),
-    [],
+    () =>
+      new Date()
+        .toLocaleDateString(branding?.locale || "en-GB", {
+          weekday: "long",
+          day: "numeric",
+          month: "long",
+          timeZone: branding?.timeZone || "UTC",
+        })
+        .toUpperCase(),
+    [branding?.locale, branding?.timeZone],
   );
 
   async function load() {

@@ -3,11 +3,13 @@ import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { z } from "zod";
 import { addDaysIso, amountInWords, computeTotals, todayIso } from "../shared/money";
+import { legacyFromLists, normalizeTaxPricing } from "../shared/locale";
 import type { DocumentTemplate, DocumentType, LineItem } from "../shared/types";
 import { newId } from "./crypto";
 import { createAuth, googleConfigured, type AuthEnv } from "./auth";
 import { ensureCredentialAccounts, rehashLegacyPassword } from "./auth-accounts";
 import { copyAuthCookies, readAppSession } from "./auth-session";
+import { brandingPatchFromPayload, defaultDocumentTerms, newWorkspaceBranding, requestCountry } from "./branding-defaults";
 import { mapBranding, mapClient, mapDocument, mapJob, mapMedia, mapNote, mapTechnician } from "./db/map";
 import {
   branding,
@@ -29,6 +31,7 @@ import { loadReviews, loadTasks, mapProof, technicianAssigned, technicianIdForUs
 import { isOffice, isOwner, isTechnician, technicianBlocked } from "./roles";
 import { registerTeamProofRoutes } from "./routes";
 import { DEMO_EMAIL, DEMO_PASSWORD, ensureHemprodSeed } from "./seed";
+import { LEEDS_DEMO_EMAIL, LEEDS_DEMO_PASSWORD, ensureLeedsSeed } from "./seed-leeds";
 import { ensureProof } from "./proof";
 
 type AppEnv = {
@@ -95,7 +98,7 @@ function slugify(value: string) {
 
 const NATIVE_ORIGINS = new Set(["https://localhost", "http://localhost", "capacitor://localhost", "ionic://localhost"]);
 
-async function ensureOwnerWorkspace(env: AuthEnv, userId: string, name: string, email: string) {
+async function ensureOwnerWorkspace(env: AuthEnv, userId: string, name: string, email: string, country = "GB") {
   const db = dbOf(env);
   const existing = await db.select().from(memberships).where(eq(memberships.userId, userId)).get();
   if (existing) return existing.organizationId;
@@ -120,27 +123,7 @@ async function ensureOwnerWorkspace(env: AuthEnv, userId: string, name: string, 
     role: "owner",
     createdAt,
   });
-  await db.insert(branding).values({
-    organizationId,
-    companyName: name || "Site Loop workspace",
-    tagline: "Field service workspace",
-    address: "",
-    phone: "",
-    email,
-    website: "",
-    kraPin: "",
-    vatPercent: 16,
-    currency: "KES",
-    mpesaPaybill: "",
-    mpesaTill: "",
-    bankName: "",
-    bankAccount: "",
-    bankBranch: "",
-    primaryColor: "#141619",
-    accentColor: "#D97706",
-    defaultTemplate: "A",
-    googleReviewUrl: "",
-  });
+  await db.insert(branding).values(newWorkspaceBranding({ organizationId, companyName: name, email, country }));
   await db.insert(sequences).values([
     { organizationId, kind: "job", nextNumber: 1 },
     { organizationId, kind: "invoice", nextNumber: 1 },
@@ -307,6 +290,7 @@ app.get("/api/health", async (c) => {
   try {
     await c.env.DB.prepare("SELECT 1").first();
     await ensureHemprodSeed(dbOf(c.env));
+    await ensureLeedsSeed(dbOf(c.env));
     await ensureCredentialAccounts(dbOf(c.env));
     return c.json({ ok: true, app: "Site Loop" });
   } catch (error) {
@@ -351,7 +335,7 @@ app.post("/api/auth/signup", async (c) => {
   const created = (await signed.json()) as { user?: { id: string } };
   const userId = created.user?.id;
   if (!userId) return c.json({ error: "Could not create the account." }, 500);
-  await ensureOwnerWorkspace(c.env, userId, parsed.data.companyName.trim(), email);
+  await ensureOwnerWorkspace(c.env, userId, parsed.data.companyName.trim(), email, requestCountry(c.req.raw));
   const headers = new Headers({ "Content-Type": "application/json" });
   copyAuthCookies(signed, headers);
   return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
@@ -361,6 +345,7 @@ app.post("/api/auth/signin", async (c) => {
   const parsed = signinSchema.safeParse(await c.req.json());
   if (!parsed.success) return c.json({ error: "Enter a valid email or phone and password." }, 400);
   await ensureHemprodSeed(dbOf(c.env)).catch(() => undefined);
+  await ensureLeedsSeed(dbOf(c.env)).catch(() => undefined);
   await ensureCredentialAccounts(dbOf(c.env));
   const db = dbOf(c.env);
   const identifier = parsed.data.email.trim();
@@ -376,7 +361,7 @@ app.post("/api/auth/signin", async (c) => {
   if (!signed.ok) return c.json({ error: "Email or password is incorrect." }, 401);
   await rehashLegacyPassword(db, user.id, parsed.data.password);
   const membership = await db.select().from(memberships).where(eq(memberships.userId, user.id)).get();
-  if (!membership) await ensureOwnerWorkspace(c.env, user.id, user.name, user.email);
+  if (!membership) await ensureOwnerWorkspace(c.env, user.id, user.name, user.email, requestCountry(c.req.raw));
   const headers = new Headers({ "Content-Type": "application/json" });
   copyAuthCookies(signed, headers);
   return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
@@ -384,16 +369,21 @@ app.post("/api/auth/signin", async (c) => {
 
 app.post("/api/auth/demo", async (c) => {
   const db = dbOf(c.env);
-  await ensureHemprodSeed(db);
+  const body = (await c.req.json().catch(() => ({}))) as { workspace?: string };
+  const leeds = body.workspace === "leeds" || body.workspace === "uk";
+  if (leeds) await ensureLeedsSeed(db);
+  else await ensureHemprodSeed(db);
   await ensureCredentialAccounts(db);
-  const user = await db.select().from(users).where(eq(users.email, DEMO_EMAIL)).get();
+  const email = leeds ? LEEDS_DEMO_EMAIL : DEMO_EMAIL;
+  const password = leeds ? LEEDS_DEMO_PASSWORD : DEMO_PASSWORD;
+  const user = await db.select().from(users).where(eq(users.email, email)).get();
   if (!user) return c.json({ error: "Demo workspace is unavailable." }, 500);
   const signed = await authResponse(c, "/api/auth/sign-in/email", {
-    email: DEMO_EMAIL,
-    password: DEMO_PASSWORD,
+    email,
+    password,
   });
   if (!signed.ok) return c.json({ error: "Demo workspace is unavailable." }, 500);
-  await rehashLegacyPassword(db, user.id, DEMO_PASSWORD);
+  await rehashLegacyPassword(db, user.id, password);
   const headers = new Headers({ "Content-Type": "application/json" });
   copyAuthCookies(signed, headers);
   return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
@@ -431,7 +421,7 @@ app.use("/api/*", async (c, next) => {
   if (!session.organizationId) {
     const user = await dbOf(c.env).select().from(users).where(eq(users.id, session.userId)).get();
     if (!user) return c.json({ error: "Sign in required." }, 401);
-    session.organizationId = await ensureOwnerWorkspace(c.env, user.id, user.name, user.email);
+    session.organizationId = await ensureOwnerWorkspace(c.env, user.id, user.name, user.email, requestCountry(c.req.raw));
   }
   c.set("userId", session.userId);
   c.set("organizationId", session.organizationId);
@@ -455,7 +445,7 @@ app.get("/api/auth/me", async (c) => {
   const user = await db.select().from(users).where(eq(users.id, session.userId)).get();
   if (!user) return c.json({ error: "Sign in required." }, 401);
   if (!session.organizationId) {
-    session.organizationId = await ensureOwnerWorkspace(c.env, user.id, user.name, user.email);
+    session.organizationId = await ensureOwnerWorkspace(c.env, user.id, user.name, user.email, requestCountry(c.req.raw));
   }
   const memberRows = await db.select().from(memberships).where(eq(memberships.userId, user.id));
   const workspaces = [];
@@ -975,6 +965,9 @@ const lineItemSchema = z.object({
   qty: z.number(),
   unit: z.string(),
   rateCents: z.number().int(),
+  taxPercent: z.number().optional(),
+  taxKind: z.enum(["standard", "reduced", "zero", "exempt", "custom"]).optional(),
+  taxLabel: z.string().optional(),
 });
 
 const documentSchema = z.object({
@@ -992,6 +985,8 @@ const documentSchema = z.object({
   vatEnabled: z.boolean().optional(),
   vatPercent: z.number().optional(),
   discountCents: z.number().int().optional(),
+  supplyDate: z.string().nullable().optional(),
+  taxPricing: z.enum(["exclusive", "inclusive"]).optional(),
   notes: z.string().optional(),
   terms: z.string().optional(),
   body: z.string().optional(),
@@ -1028,9 +1023,21 @@ async function assertOwnedRefs(env: Env, organizationId: string, jobId?: string 
   return null;
 }
 
-function totalsFrom(items: LineItem[], vatEnabled: boolean, vatPercent: number, discountCents: number, currency: string) {
-  const totals = computeTotals(items, vatEnabled, vatPercent, discountCents);
+function totalsFrom(
+  items: LineItem[],
+  vatEnabled: boolean,
+  vatPercent: number,
+  discountCents: number,
+  currency: string,
+  taxPricing?: string | null,
+  taxLabel = "Tax",
+) {
+  const totals = computeTotals(items, vatEnabled, vatPercent, discountCents, taxPricing, taxLabel);
   return { ...totals, amountInWords: amountInWords(totals.totalCents, currency) };
+}
+
+function orgToday(brand: { timeZone?: string | null } | undefined) {
+  return todayIso(brand?.timeZone || "UTC");
 }
 
 app.get("/api/documents", async (c) => {
@@ -1057,12 +1064,15 @@ app.post("/api/documents", async (c) => {
   const meta = PREFIX[type];
   const number = await nextCode(c.env, org, meta.kind, meta.prefix, 4);
   const items = parsed.data.lineItems ?? [];
-  const vatEnabled = parsed.data.vatEnabled ?? (type === "invoice" || type === "quotation");
-  const vatPercent = parsed.data.vatPercent ?? brand?.vatPercent ?? 16;
+  const taxRegistered = Boolean(brand?.taxRegistered);
+  const vatEnabled = parsed.data.vatEnabled ?? ((type === "invoice" || type === "quotation") && taxRegistered);
+  const vatPercent = parsed.data.vatPercent ?? brand?.vatPercent ?? 20;
   const discountCents = parsed.data.discountCents ?? 0;
-  const totals = totalsFrom(items, vatEnabled, vatPercent, discountCents, brand?.currency ?? "KES");
+  const taxPricing = normalizeTaxPricing(parsed.data.taxPricing ?? brand?.taxPricing);
+  const totals = totalsFrom(items, vatEnabled, vatPercent, discountCents, brand?.currency ?? "GBP", taxPricing, brand?.taxLabel ?? "Tax");
   const stamp = nowIso();
-  const issueDate = parsed.data.issueDate ?? todayIso();
+  const issueDate = parsed.data.issueDate ?? orgToday(brand);
+  const termsDays = brand?.paymentTermsDays ?? 30;
   const id = newId("doc");
   await db.insert(documents).values({
     id,
@@ -1075,7 +1085,7 @@ app.post("/api/documents", async (c) => {
     clientId: parsed.data.clientId ?? null,
     title: parsed.data.title ?? number,
     issueDate,
-    dueDate: parsed.data.dueDate ?? (type === "invoice" ? addDaysIso(issueDate, 14) : null),
+    dueDate: parsed.data.dueDate ?? (type === "invoice" ? addDaysIso(issueDate, termsDays) : null),
     validityDate: parsed.data.validityDate ?? (type === "quotation" ? addDaysIso(issueDate, 30) : null),
     invoiceKind: parsed.data.invoiceKind ?? (type === "invoice" ? "tax" : null),
     letterheadMode: parsed.data.letterheadMode ?? "letter",
@@ -1087,7 +1097,10 @@ app.post("/api/documents", async (c) => {
     totalCents: totals.totalCents,
     amountInWords: totals.amountInWords,
     notes: parsed.data.notes ?? "",
-    terms: parsed.data.terms ?? "",
+    terms: parsed.data.terms ?? (type === "invoice" || type === "quotation" ? defaultDocumentTerms(brand ?? {}) : ""),
+    supplyDate: parsed.data.supplyDate ?? (type === "invoice" ? issueDate : null),
+    taxPricing,
+    taxBreakdownJson: JSON.stringify(totals.taxBreakdown ?? []),
     body: parsed.data.body ?? "",
     recipientName: parsed.data.recipientName ?? "",
     recipientAddress: parsed.data.recipientAddress ?? "",
@@ -1168,7 +1181,8 @@ app.patch("/api/documents/:id", async (c) => {
   const vatEnabled = parsed.data.vatEnabled ?? Boolean(existing.vatEnabled);
   const vatPercent = parsed.data.vatPercent ?? existing.vatPercent;
   const discountCents = parsed.data.discountCents ?? existing.discountCents;
-  const totals = totalsFrom(items, vatEnabled, vatPercent, discountCents, brand?.currency ?? "KES");
+  const taxPricing = normalizeTaxPricing(parsed.data.taxPricing ?? existing.taxPricing ?? brand?.taxPricing);
+  const totals = totalsFrom(items, vatEnabled, vatPercent, discountCents, brand?.currency ?? "GBP", taxPricing, brand?.taxLabel ?? "Tax");
   await db
     .update(documents)
     .set({
@@ -1189,6 +1203,9 @@ app.patch("/api/documents/:id", async (c) => {
       vatCents: totals.vatCents,
       totalCents: totals.totalCents,
       amountInWords: totals.amountInWords,
+      supplyDate: parsed.data.supplyDate === undefined ? existing.supplyDate : parsed.data.supplyDate,
+      taxPricing,
+      taxBreakdownJson: JSON.stringify(totals.taxBreakdown ?? []),
       notes: parsed.data.notes ?? existing.notes,
       terms: parsed.data.terms ?? existing.terms,
       body: parsed.data.body ?? existing.body,
@@ -1270,7 +1287,8 @@ app.post("/api/documents/:id/convert", async (c) => {
   if (existing.type !== "quotation") return c.json({ error: "Only quotations can be converted to invoices." }, 400);
   const number = await nextCode(c.env, org, "invoice", "INV", 4);
   const stamp = nowIso();
-  const issueDate = todayIso();
+  const brand = await db.select().from(branding).where(eq(branding.organizationId, org)).get();
+  const issueDate = orgToday(brand);
   const id = newId("doc");
   await db.insert(documents).values({
     ...existing,
@@ -1282,8 +1300,9 @@ app.post("/api/documents/:id/convert", async (c) => {
     invoiceKind: "tax",
     title: existing.title.replace(/quotation/i, "Invoice") || `Invoice ${number}`,
     issueDate,
-    dueDate: addDaysIso(issueDate, 14),
+    dueDate: addDaysIso(issueDate, brand?.paymentTermsDays ?? 30),
     validityDate: null,
+    supplyDate: issueDate,
     createdAt: stamp,
     updatedAt: stamp,
   });
@@ -1322,6 +1341,54 @@ const brandingSchema = z.object({
   bankName: z.string().optional(),
   bankAccount: z.string().optional(),
   bankBranch: z.string().optional(),
+  country: z.string().optional(),
+  locale: z.string().optional(),
+  timeZone: z.string().optional(),
+  taxRegistered: z.boolean().optional(),
+  taxPricing: z.enum(["exclusive", "inclusive"]).optional(),
+  taxLabel: z.string().optional(),
+  taxRates: z
+    .array(
+      z.object({
+        id: z.string(),
+        label: z.string(),
+        percent: z.number(),
+        kind: z.enum(["standard", "reduced", "zero", "exempt", "custom"]),
+      }),
+    )
+    .optional(),
+  businessIds: z
+    .array(
+      z.object({
+        id: z.string(),
+        kind: z.enum(["company_number", "vat", "ein", "abn", "kra_pin", "custom"]),
+        label: z.string(),
+        value: z.string(),
+      }),
+    )
+    .optional(),
+  paymentMethods: z
+    .array(
+      z.object({
+        id: z.string(),
+        kind: z.enum(["uk_bank", "us_bank", "au_bank", "ke_mpesa_paybill", "ke_mpesa_till", "bank", "custom"]),
+        label: z.string(),
+        accountName: z.string(),
+        bankName: z.string(),
+        sortCode: z.string(),
+        accountNumber: z.string(),
+        routingNumber: z.string(),
+        bsb: z.string(),
+        paybill: z.string(),
+        till: z.string(),
+        branch: z.string(),
+        details: z.string(),
+      }),
+    )
+    .optional(),
+  paymentTermsDays: z.number().int().optional(),
+  paymentTerms: z.string().optional(),
+  latePaymentWording: z.string().optional(),
   primaryColor: z.string().optional(),
   accentColor: z.string().optional(),
   defaultTemplate: z.enum(["A", "B", "C", "D", "E"]).optional(),
@@ -1339,7 +1406,17 @@ app.patch("/api/branding", async (c) => {
   const db = dbOf(c.env);
   const existing = await db.select().from(branding).where(eq(branding.organizationId, org)).get();
   if (!existing) return c.json({ error: "Branding not found." }, 404);
-  await db.update(branding).set(parsed.data).where(eq(branding.organizationId, org));
+  const patch = brandingPatchFromPayload(parsed.data as Record<string, unknown>);
+  if (Array.isArray(parsed.data.businessIds) || Array.isArray(parsed.data.paymentMethods)) {
+    const mapped = mapBranding({
+      ...existing,
+      ...patch,
+      businessIdsJson: typeof patch.businessIdsJson === "string" ? patch.businessIdsJson : existing.businessIdsJson,
+      paymentMethodsJson: typeof patch.paymentMethodsJson === "string" ? patch.paymentMethodsJson : existing.paymentMethodsJson,
+    } as typeof existing);
+    Object.assign(patch, legacyFromLists(mapped.businessIds, mapped.paymentMethods));
+  }
+  await db.update(branding).set(patch).where(eq(branding.organizationId, org));
   if (parsed.data.companyName) {
     await db.update(organizations).set({ name: parsed.data.companyName }).where(eq(organizations.id, org));
   }

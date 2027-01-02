@@ -1,6 +1,14 @@
+import {
+  businessIdsFromLegacy,
+  normalizeTaxPricing,
+  parseJsonArray,
+  paymentMethodsFromLegacy,
+  presetForCountry,
+} from "../../shared/locale";
 import type {
   Availability,
   Branding,
+  BusinessId,
   Client,
   DocumentRecord,
   DocumentStatus,
@@ -12,7 +20,10 @@ import type {
   JobPriority,
   JobStatus,
   LineItem,
+  PaymentMethod,
   RateUnit,
+  TaxBreakdownRow,
+  TaxRate,
   Technician,
 } from "../../shared/types";
 import type { branding, clients, documents, jobs, technicians } from "./schema";
@@ -30,6 +41,19 @@ export function fileUrl(organizationId: string, kind: string, key: string | null
 }
 
 export function mapBranding(row: BrandingRow): Branding {
+  const preset = presetForCountry(row.country || (row.currency === "KES" ? "KE" : "GB"));
+  const taxRates = parseJsonArray<TaxRate>(row.taxRatesJson);
+  const businessIds = businessIdsFromLegacy(row.kraPin, parseJsonArray<BusinessId>(row.businessIdsJson));
+  const paymentMethods = paymentMethodsFromLegacy(
+    {
+      mpesaPaybill: row.mpesaPaybill,
+      mpesaTill: row.mpesaTill,
+      bankName: row.bankName,
+      bankAccount: row.bankAccount,
+      bankBranch: row.bankBranch,
+    },
+    parseJsonArray<PaymentMethod>(row.paymentMethodsJson),
+  );
   return {
     organizationId: row.organizationId,
     companyName: row.companyName,
@@ -46,6 +70,18 @@ export function mapBranding(row: BrandingRow): Branding {
     bankName: row.bankName,
     bankAccount: row.bankAccount,
     bankBranch: row.bankBranch,
+    country: row.country || preset.country,
+    locale: row.locale || preset.locale,
+    timeZone: row.timeZone || preset.timeZone,
+    taxRegistered: Boolean(row.taxRegistered),
+    taxPricing: normalizeTaxPricing(row.taxPricing),
+    taxLabel: row.taxLabel || preset.taxLabel,
+    taxRates: taxRates.length ? taxRates : preset.taxRates,
+    businessIds,
+    paymentMethods,
+    paymentTermsDays: row.paymentTermsDays || preset.paymentTermsDays,
+    paymentTerms: row.paymentTerms || preset.paymentTerms,
+    latePaymentWording: row.latePaymentWording || "",
     logoUrl: fileUrl(row.organizationId, "logo", row.logoKey, row.logoDataUrl),
     stampUrl: fileUrl(row.organizationId, "stamp", row.stampKey, row.stampDataUrl),
     signatureUrl: fileUrl(row.organizationId, "signature", row.signatureKey, row.signatureDataUrl),
@@ -154,6 +190,9 @@ export function mapDocument(row: DocumentRow, extras?: Partial<DocumentRecord>):
     clientRepresentative: row.clientRepresentative,
     lineItems: parseLineItems(row.lineItems),
     publicToken: row.publicToken,
+    supplyDate: row.supplyDate ?? null,
+    taxPricing: normalizeTaxPricing(row.taxPricing),
+    taxBreakdown: parseJsonArray<TaxBreakdownRow>(row.taxBreakdownJson),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     ...extras,

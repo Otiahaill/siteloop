@@ -107,7 +107,7 @@ export function JobDetailPage() {
               <>
                 <h2 style={{ letterSpacing: 0, color: "var(--ink)", fontSize: 22 }}>{job.client.companyName}</h2>
                 <p className="muted">{job.client.address}</p>
-                <p className="mono">VAT: {job.client.kraPin}</p>
+                <p className="mono">{job.client.kraPin}</p>
                 <p>{job.client.email}</p>
                 <p className="mono">{job.client.phone}</p>
               </>

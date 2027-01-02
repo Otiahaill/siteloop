@@ -88,8 +88,8 @@ function putDoc(cache: OrgCache, doc: DocumentRecord): OrgCache {
 
 function docTotals(doc: DocumentRecord, cache: OrgCache): DocumentRecord {
   const items = (doc.lineItems ?? []) as LineItem[];
-  const totals = computeTotals(items, Boolean(doc.vatEnabled), Number(doc.vatPercent) || 0, Number(doc.discountCents) || 0);
-  return { ...doc, ...totals, amountInWords: amountInWords(totals.totalCents, cache.branding?.currency ?? "KES") };
+  const totals = computeTotals(items, Boolean(doc.vatEnabled), Number(doc.vatPercent) || 0, Number(doc.discountCents) || 0, doc.taxPricing ?? cache.branding?.taxPricing, cache.branding?.taxLabel ?? "Tax");
+  return { ...doc, ...totals, amountInWords: amountInWords(totals.totalCents, cache.branding?.currency ?? "GBP") };
 }
 
 function pending<T>(record: T): T & Pending {
@@ -252,7 +252,14 @@ export function applyMutation(cache: OrgCache, item: OutboxItem): { cache: OrgCa
       invoiceKind: (body.invoiceKind as DocumentRecord["invoiceKind"]) ?? (type === "invoice" ? "tax" : null),
       letterheadMode: (body.letterheadMode as DocumentRecord["letterheadMode"]) ?? "letter",
       vatEnabled,
-      vatPercent: typeof body.vatPercent === "number" ? body.vatPercent : (brand?.vatPercent ?? 16),
+      vatPercent: typeof body.vatPercent === "number" ? body.vatPercent : (brand?.vatPercent ?? 20),
+      supplyDate: typeof body.supplyDate === "string" ? body.supplyDate : null,
+      taxPricing: (body.taxPricing as DocumentRecord["taxPricing"]) ?? brand?.taxPricing ?? "exclusive",
+      taxBreakdown: [],
+      subtotalCents: 0,
+      vatCents: 0,
+      totalCents: 0,
+      amountInWords: "",
       discountCents: typeof body.discountCents === "number" ? body.discountCents : 0,
       notes: str(body.notes),
       terms: str(body.terms),

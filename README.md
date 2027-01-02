@@ -23,7 +23,7 @@ npx wrangler d1 execute siteloop --local --file=./scripts/hemprod-seed.sql
 npm run dev
 ```
 
-The Worker also seeds Hemprod on first `/api/health` or demo sign-in if the workspace is missing.
+The Worker also seeds Hemprod and the Leeds UK demo on first `/api/health` or demo sign-in if those workspaces are missing.
 
 Newly signed-up workspaces open a 3-step onboarding wizard. The Hemprod demo workspace is marked `onboarding_completed` so it lands on the Dashboard. Replay onboarding or the product tour from Brand Studio or More.
 
@@ -52,6 +52,14 @@ Demo logins (password for every Hemprod account: `HemprodDemo!`):
 | Technician | `james@hemprod.co.ke` |
 
 - Button: **Sign in as Hemprod Demo** signs in the owner.
+
+UK demo (Leeds commercial cleaning, password `LeedsDemo!`):
+
+| Role | Email |
+|---|---|
+| Owner | `demo@northlineclean.co.uk` |
+
+- Button: **Sign in as Leeds Demo** opens Northline Commercial Cleaning with GBP, VAT registration, sample clients, jobs, a quotation and a VAT invoice.
 - Completed demo job: **JOB-047 Gate repair**. Client report: `/r/hemprod-gate-report-demo`
 - Open job for technician proof: **JOB-052 AC unit servicing**
 

@@ -1,4 +1,4 @@
-const CACHE = "siteloop-shell-v11";
+const CACHE = "siteloop-shell-v12";
 const SHELL = ["/", "/index.html", "/brand/icon-192.png", "/brand/icon-512.png", "/brand/siteloop-mark-light.png", "/brand/siteloop-mark-dark.png", "/favicon.png"];
 
 self.addEventListener("install", (event) => {
