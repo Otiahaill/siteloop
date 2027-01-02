@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { get, post } from "../api";
+import { publicUrl } from "../lib/api-base";
 import { useSession } from "../session";
 
 type ReviewItem = {
@@ -203,7 +204,7 @@ export function ReviewsPage() {
         <h3>REQUEST A REVIEW</h3>
         {data.reminders.length ? (
           data.reminders.map((reminder) => {
-            const url = reminder.reportUrl ? `${window.location.origin}${reminder.reportUrl}` : "";
+            const url = publicUrl(reminder.reportUrl);
             return (
               <div className="stack" key={reminder.jobId}>
                 <strong>
