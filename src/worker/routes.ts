@@ -1,13 +1,13 @@
 import { and, desc, eq } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import type { Hono } from "hono";
-import { setCookie } from "hono/cookie";
 import { z } from "zod";
 import { newId } from "./crypto";
 import { mapClient, mapJob, mapMedia, mapTechnician } from "./db/map";
 import {
   branding,
   clients,
+  invitations,
   invites,
   jobProofs,
   jobReviewComments,
@@ -17,6 +17,8 @@ import {
   media,
   technicians,
 } from "./db/schema";
+import { createAuth, type AuthEnv } from "./auth";
+import { copyAuthCookies } from "./auth-session";
 import {
   approveProof,
   assignedJobIds,
@@ -34,7 +36,7 @@ import { acceptInvite, createInvite, listInvites, listTeam, readInvite, seatUsag
 type Db = DrizzleD1Database<Record<string, never>>;
 
 type AppEnv = {
-  Bindings: Env;
+  Bindings: import("./auth").AuthEnv;
   Variables: {
     userId: string;
     organizationId: string;
@@ -43,19 +45,8 @@ type AppEnv = {
 };
 
 type Helpers = {
-  dbOf: (env: Env) => Db;
+  dbOf: (env: AuthEnv) => Db;
   nowIso: () => string;
-  issueSession: (c: { env: Env; req: { url: string } }, userId: string, organizationId: string) => Promise<string>;
-  cookieSecure: (url: string) => boolean;
-  sessionCookie: (c: { req: { url: string; header: (name: string) => string | undefined } }) => {
-    httpOnly: boolean;
-    path: string;
-    sameSite: "None" | "Lax";
-    secure: boolean;
-    maxAge: number;
-  };
-  COOKIE: string;
-  SESSION_DAYS: number;
 };
 
 async function hydrateAssignedJob(db: Db, organizationId: string, jobId: string) {
@@ -134,6 +125,15 @@ export function registerTeamProofRoutes(app: Hono<AppEnv>, helpers: Helpers) {
   app.delete("/api/team/invites/:id", async (c) => {
     if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
     const db = dbOf(c.env);
+    const invitation = await db
+      .select()
+      .from(invitations)
+      .where(and(eq(invitations.id, c.req.param("id")), eq(invitations.organizationId, c.get("organizationId"))))
+      .get();
+    if (invitation) {
+      await db.update(invitations).set({ status: "canceled" }).where(eq(invitations.id, invitation.id));
+      return c.json({ ok: true });
+    }
     const row = await db
       .select()
       .from(invites)
@@ -161,9 +161,17 @@ export function registerTeamProofRoutes(app: Hono<AppEnv>, helpers: Helpers) {
     if (!parsed.success) return c.json({ error: "Set a password of at least 8 characters." }, 400);
     const accepted = await acceptInvite(dbOf(c.env), c.req.param("token"), parsed.data);
     if (!accepted.ok) return c.json({ error: accepted.error }, accepted.status);
-    const signed = await helpers.issueSession(c, accepted.userId, accepted.organizationId);
-    setCookie(c, helpers.COOKIE, signed, helpers.sessionCookie(c));
-    return c.json({ ok: true, role: accepted.role });
+    const auth = createAuth(c.env, c.req.raw);
+    const signed = await auth.handler(
+      new Request(new URL("/api/auth/sign-in/email", c.req.url), {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: new URL(c.req.url).origin },
+        body: JSON.stringify({ email: accepted.email, password: accepted.password }),
+      }),
+    );
+    const headers = new Headers({ "Content-Type": "application/json" });
+    copyAuthCookies(signed, headers);
+    return new Response(JSON.stringify({ ok: true, role: accepted.role }), { status: 200, headers });
   });
 
   app.get("/api/field/jobs", async (c) => {

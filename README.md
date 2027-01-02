@@ -10,14 +10,14 @@ The product name is **Site Loop**. Each company that signs up gets an isolated w
 - Hono API on a Cloudflare Worker under `/api/*`
 - Cloudflare D1 (SQLite) with Drizzle ORM and SQL migrations in `drizzle/`
 - Cloudflare R2 for logos, stamps and signatures, with a data-URL fallback when R2 is unavailable
-- Self-hosted email/password auth with PBKDF2 and a signed HTTP-only session cookie
+- Better Auth on Cloudflare Workers with Drizzle and D1: email/password, optional Google sign-in, and organization roles
 - Light and dark Precision Industrial themes
 
 ## Local development
 
 ```bash
 npm install
-cp .dev.vars.example .dev.vars   # then set SESSION_SECRET
+cp .dev.vars.example .dev.vars   # then set BETTER_AUTH_SECRET (SESSION_SECRET still works as a fallback)
 npx wrangler d1 migrations apply siteloop --local
 npx wrangler d1 execute siteloop --local --file=./scripts/hemprod-seed.sql
 npm run dev
@@ -29,13 +29,17 @@ Newly signed-up workspaces open a 3-step onboarding wizard. The Hemprod demo wor
 
 ## How people get in
 
+Site Loop uses Better Auth. Sessions are HTTP-only cookies. The API still enforces owner, manager and technician roles on every workspace request.
+
 1. **Owner signs up free** on the sign-in page. No card is required. The new workspace opens the onboarding wizard, and that person is the owner.
-2. **Owner or manager invites** a technician or manager from **Team**. Site Loop creates a one-time link that expires in 7 days. Copy it, or share it with WhatsApp, SMS or email.
-3. **The invited person opens the link**, sets a password, and the account is created in that workspace.
-4. **Everyone signs in on the same sign-in page** after that, with email or phone and the password.
+2. **Owner or manager invites** a technician or manager from **Team**. Site Loop creates a Better Auth organization invitation that expires in 7 days. Copy the link, or share it with WhatsApp, SMS or email.
+3. **The invited person opens the link**, sets a password, and joins that workspace with the invited role.
+4. **Everyone signs in on the same sign-in page** after that, with email or phone and the password. Google sign-in appears only when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set.
    - Owners and managers open the manager workspace.
    - Technicians open the technician workspace and only see jobs assigned to them.
 5. Clients do not sign in. After a manager approves job proof, they open the public report link.
+
+Existing accounts keep working. On the first successful sign-in, a legacy PBKDF2 password hash is verified and then replaced with a Better Auth hash. Demo accounts are re-seeded for `demo@`, `manager@` and `david@` with password `HemprodDemo!`. `POST /api/auth/demo` still signs in the Hemprod owner.
 
 Demo logins (password for every Hemprod account: `HemprodDemo!`):
 
@@ -68,14 +72,25 @@ Create the D1 database and R2 bucket, then put the real D1 `database_id` into `w
 npx wrangler login
 npx wrangler d1 create siteloop
 npx wrangler r2 bucket create siteloop-uploads
-npx wrangler secret put SESSION_SECRET
+npx wrangler secret put BETTER_AUTH_SECRET
+npx wrangler secret put GOOGLE_CLIENT_ID
+npx wrangler secret put GOOGLE_CLIENT_SECRET
 npx wrangler d1 migrations apply siteloop --remote
 npx wrangler d1 execute siteloop --remote --file=./scripts/hemprod-seed.sql
 npm run build
 npx wrangler deploy
 ```
 
-`SESSION_SECRET` must be a long random string. Do not commit it.
+`BETTER_AUTH_SECRET` must be a long random string. `SESSION_SECRET` remains a fallback if the Better Auth secret is unset. Do not commit secrets.
+
+Optional Google sign-in needs a Google OAuth web client. Authorized redirect URIs:
+
+- `http://127.0.0.1:5173/api/auth/callback/google` for local development
+- `https://app.siteloop.site/api/auth/callback/google` for production
+
+Set `BETTER_AUTH_URL` to the public origin (`https://app.siteloop.site` in production). If the Google credentials are unset, the sign-in page hides the Google button and email/password continues to work.
+
+Apply `drizzle/0005_better_auth.sql` before the new Worker starts. It adds Better Auth tables and copies existing password hashes into credential accounts.
 
 The deployed D1 database id in `wrangler.jsonc` is `677b0d5c-f7e8-4e8c-9028-065128f4589e`, matching the live `siteloop` database named in the deploy guide. Local `wrangler d1 ... --local` still uses the database name `siteloop`.
 
@@ -105,7 +120,7 @@ Do not commit the token.
 
 Every tenant table includes `organization_id`. Authenticated queries and mutations always filter by the workspace on the signed session. Signing up creates a new organization, owner membership, branding row and document sequences. New organizations start with `onboarding_completed = false`; Hemprod is seeded as complete.
 
-Roles are **owner**, **manager** and **technician**. The API enforces them: technicians only see assigned jobs in the field workspace; managers run jobs, clients and team; the owner also controls branding. Team plan minimum is 5 seats. Invites are one-time links that expire after 7 days.
+Roles are **owner**, **manager** and **technician**. The API enforces them: technicians only see assigned jobs in the field workspace; managers run jobs, clients and team; the owner also controls branding. Team plan minimum is 5 seats. Invitations expire after 7 days.
 
 ## PWA / Android
 

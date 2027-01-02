@@ -1,19 +1,13 @@
 import { and, desc, eq, like, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
-import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { addDaysIso, amountInWords, computeTotals, todayIso } from "../shared/money";
 import type { DocumentTemplate, DocumentType, LineItem } from "../shared/types";
-import {
-  hashPassword,
-  newId,
-  randomToken,
-  sha256Hex,
-  signSessionValue,
-  verifyPassword,
-  verifySessionValue,
-} from "./crypto";
+import { newId } from "./crypto";
+import { createAuth, googleConfigured, type AuthEnv } from "./auth";
+import { ensureCredentialAccounts, rehashLegacyPassword } from "./auth-accounts";
+import { copyAuthCookies, readAppSession } from "./auth-session";
 import { mapBranding, mapClient, mapDocument, mapJob, mapMedia, mapNote, mapTechnician } from "./db/map";
 import {
   branding,
@@ -22,31 +16,28 @@ import {
   jobAssignments,
   jobs,
   media,
+  authSessions,
   memberships,
   notes,
   organizations,
   sequences,
-  sessions,
   technicians,
   users,
 } from "./db/schema";
 import { loadReviews, loadTasks, mapProof, technicianAssigned, technicianIdForUser } from "./proof";
 import { isOffice, isOwner, isTechnician, technicianBlocked } from "./roles";
 import { registerTeamProofRoutes } from "./routes";
-import { DEMO_EMAIL, DEMO_ORG_ID, DEMO_USER_ID, ensureHemprodSeed } from "./seed";
+import { DEMO_EMAIL, DEMO_PASSWORD, ensureHemprodSeed } from "./seed";
 import { ensureProof } from "./proof";
 
 type AppEnv = {
-  Bindings: Env;
+  Bindings: AuthEnv;
   Variables: {
     userId: string;
     organizationId: string;
     role: string;
   };
 };
-
-const COOKIE = "sl_session";
-const SESSION_DAYS = 14;
 
 const app = new Hono<AppEnv>();
 
@@ -103,62 +94,75 @@ function slugify(value: string) {
 
 const NATIVE_ORIGINS = new Set(["https://localhost", "http://localhost", "capacitor://localhost", "ionic://localhost"]);
 
-function cookieSecure(url: string) {
-  return new URL(url).protocol === "https:";
-}
-
-function sessionCookie(c: { req: { url: string; header: (name: string) => string | undefined } }) {
-  const origin = c.req.header("Origin");
-  const crossSite = Boolean(origin && origin !== new URL(c.req.url).origin && NATIVE_ORIGINS.has(origin));
-  return {
-    httpOnly: true,
-    path: "/",
-    sameSite: (crossSite ? "None" : "Lax") as "None" | "Lax",
-    secure: crossSite || cookieSecure(c.req.url),
-    maxAge: SESSION_DAYS * 24 * 60 * 60,
-  };
-}
-
-async function issueSession(
-  c: { env: Env; req: { url: string } },
-  userId: string,
-  organizationId: string,
-) {
-  const db = dbOf(c.env);
-  const token = randomToken();
-  const tokenHash = await sha256Hex(token);
+async function ensureOwnerWorkspace(env: AuthEnv, userId: string, name: string, email: string) {
+  const db = dbOf(env);
+  const existing = await db.select().from(memberships).where(eq(memberships.userId, userId)).get();
+  if (existing) return existing.organizationId;
   const createdAt = nowIso();
-  const expires = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000).toISOString();
-  await db.insert(sessions).values({
-    id: newId("ses"),
-    organizationId,
-    userId,
-    tokenHash,
-    expiresAt: expires,
+  const organizationId = newId("org");
+  const slugBase = slugify(name || "workspace");
+  const slug = `${slugBase}-${organizationId.slice(-6)}`;
+  await db.insert(organizations).values({
+    id: organizationId,
+    name: name || "Site Loop workspace",
+    slug,
+    onboardingCompleted: false,
+    plan: "team",
+    seatLimit: 5,
+    extraSeats: 0,
     createdAt,
   });
-  return signSessionValue(token, c.env.SESSION_SECRET);
+  await db.insert(memberships).values({
+    id: newId("mem"),
+    organizationId,
+    userId,
+    role: "owner",
+    createdAt,
+  });
+  await db.insert(branding).values({
+    organizationId,
+    companyName: name || "Site Loop workspace",
+    tagline: "Field service workspace",
+    address: "",
+    phone: "",
+    email,
+    website: "",
+    kraPin: "",
+    vatPercent: 16,
+    currency: "KES",
+    mpesaPaybill: "",
+    mpesaTill: "",
+    bankName: "",
+    bankAccount: "",
+    bankBranch: "",
+    primaryColor: "#141619",
+    accentColor: "#D97706",
+    defaultTemplate: "A",
+    googleReviewUrl: "",
+  });
+  await db.insert(sequences).values([
+    { organizationId, kind: "job", nextNumber: 1 },
+    { organizationId, kind: "invoice", nextNumber: 1 },
+    { organizationId, kind: "quotation", nextNumber: 1 },
+    { organizationId, kind: "letterhead", nextNumber: 1 },
+    { organizationId, kind: "job_card", nextNumber: 1 },
+    { organizationId, kind: "certificate", nextNumber: 1 },
+  ]);
+  return organizationId;
 }
 
-async function readSession(env: Env, cookieValue: string | undefined) {
-  if (!cookieValue || !env.SESSION_SECRET) return null;
-  const token = await verifySessionValue(cookieValue, env.SESSION_SECRET);
-  if (!token) return null;
-  const db = dbOf(env);
-  const tokenHash = await sha256Hex(token);
-  const row = await db.select().from(sessions).where(eq(sessions.tokenHash, tokenHash)).get();
-  if (!row) return null;
-  if (row.expiresAt < nowIso()) {
-    await db.delete(sessions).where(and(eq(sessions.id, row.id), eq(sessions.organizationId, row.organizationId)));
-    return null;
-  }
-  const membership = await db
-    .select()
-    .from(memberships)
-    .where(and(eq(memberships.userId, row.userId), eq(memberships.organizationId, row.organizationId)))
-    .get();
-  if (!membership) return null;
-  return row;
+async function authResponse(c: { env: AuthEnv; req: { raw: Request } }, path: string, body: unknown) {
+  const auth = createAuth(c.env, c.req.raw);
+  const url = new URL(path, c.req.raw.url);
+  const headers = new Headers(c.req.raw.headers);
+  headers.set("content-type", "application/json");
+  headers.delete("content-length");
+  const request = new Request(url, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(body),
+  });
+  return auth.handler(request);
 }
 
 async function nextCode(env: Env, organizationId: string, kind: string, prefix: string, width: number) {
@@ -232,8 +236,8 @@ function logoResponse(row: BrandingRow | undefined, object: R2ObjectBody | null)
   return new Response(object.body, { headers });
 }
 
-async function sessionBranding(env: Env, cookieValue: string | undefined) {
-  const session = await readSession(env, cookieValue);
+async function sessionBranding(env: AuthEnv, request: Request) {
+  const session = await readAppSession(env, request);
   if (!session) return null;
   const db = dbOf(env);
   const org = await db.select().from(organizations).where(eq(organizations.id, session.organizationId)).get();
@@ -265,7 +269,7 @@ const DEFAULT_MANIFEST = {
 app.get("/manifest.webmanifest", async (c) => {
   let manifest: Record<string, unknown> = DEFAULT_MANIFEST;
   try {
-    const found = await sessionBranding(c.env, getCookie(c, COOKIE));
+    const found = await sessionBranding(c.env, c.req.raw);
     const brand = found?.brand;
     const hasLogo = Boolean(brand && (brand.logoKey || brand.logoDataUrl));
     if (found && brand && hasLogo) {
@@ -302,6 +306,7 @@ app.get("/api/health", async (c) => {
   try {
     await c.env.DB.prepare("SELECT 1").first();
     await ensureHemprodSeed(dbOf(c.env));
+    await ensureCredentialAccounts(dbOf(c.env));
     return c.json({ ok: true, app: "Site Loop" });
   } catch (error) {
     console.error(JSON.stringify({ message: "health failed", error: error instanceof Error ? error.message : String(error) }));
@@ -321,6 +326,8 @@ const signinSchema = z.object({
   password: z.string().min(8),
 });
 
+app.get("/api/auth/providers", (c) => c.json({ google: googleConfigured(c.env) }));
+
 app.post("/api/auth/signup", async (c) => {
   const parsed = credentialsSchema.safeParse(await c.req.json());
   if (!parsed.success || !parsed.data.name || !parsed.data.companyName) {
@@ -331,111 +338,77 @@ app.post("/api/auth/signup", async (c) => {
   const existing = await db.select().from(users).where(eq(users.email, email)).get();
   if (existing) return c.json({ error: "An account with that email already exists." }, 409);
 
-  const createdAt = nowIso();
-  const userId = newId("usr");
-  const organizationId = newId("org");
-  const slugBase = slugify(parsed.data.companyName);
-  const slug = `${slugBase}-${organizationId.slice(-6)}`;
-
-  await db.insert(users).values({
-    id: userId,
-    email,
-    phone: "",
+  const signed = await authResponse(c, "/api/auth/sign-up/email", {
     name: parsed.data.name.trim(),
-    passwordHash: await hashPassword(parsed.data.password),
-    createdAt,
-  });
-  await db.insert(organizations).values({
-    id: organizationId,
-    name: parsed.data.companyName.trim(),
-    slug,
-    onboardingCompleted: false,
-    plan: "team",
-    seatLimit: 5,
-    extraSeats: 0,
-    createdAt,
-  });
-  await db.insert(memberships).values({
-    id: newId("mem"),
-    organizationId,
-    userId,
-    role: "owner",
-    createdAt,
-  });
-  await db.insert(branding).values({
-    organizationId,
-    companyName: parsed.data.companyName.trim(),
-    tagline: "Field service workspace",
-    address: "",
-    phone: "",
     email,
-    website: "",
-    kraPin: "",
-    vatPercent: 16,
-    currency: "KES",
-    mpesaPaybill: "",
-    mpesaTill: "",
-    bankName: "",
-    bankAccount: "",
-    bankBranch: "",
-    primaryColor: "#141619",
-    accentColor: "#D97706",
-    defaultTemplate: "A",
-    googleReviewUrl: "",
+    password: parsed.data.password,
   });
-  await db.insert(sequences).values([
-    { organizationId, kind: "job", nextNumber: 1 },
-    { organizationId, kind: "invoice", nextNumber: 1 },
-    { organizationId, kind: "quotation", nextNumber: 1 },
-    { organizationId, kind: "letterhead", nextNumber: 1 },
-    { organizationId, kind: "job_card", nextNumber: 1 },
-    { organizationId, kind: "certificate", nextNumber: 1 },
-  ]);
-
-  const signed = await issueSession(c, userId, organizationId);
-  setCookie(c, COOKIE, signed, sessionCookie(c));
-  return c.json({ ok: true });
+  if (!signed.ok) {
+    const payload = (await signed.json().catch(() => ({}))) as { message?: string };
+    return c.json({ error: payload.message || "Could not create the account." }, signed.status as 400);
+  }
+  const created = (await signed.json()) as { user?: { id: string } };
+  const userId = created.user?.id;
+  if (!userId) return c.json({ error: "Could not create the account." }, 500);
+  await ensureOwnerWorkspace(c.env, userId, parsed.data.companyName.trim(), email);
+  const headers = new Headers({ "Content-Type": "application/json" });
+  copyAuthCookies(signed, headers);
+  return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
 });
 
 app.post("/api/auth/signin", async (c) => {
   const parsed = signinSchema.safeParse(await c.req.json());
   if (!parsed.success) return c.json({ error: "Enter a valid email or phone and password." }, 400);
   await ensureHemprodSeed(dbOf(c.env)).catch(() => undefined);
+  await ensureCredentialAccounts(dbOf(c.env));
   const db = dbOf(c.env);
   const identifier = parsed.data.email.trim();
   const email = identifier.toLowerCase();
   const user =
     (await db.select().from(users).where(eq(users.email, email)).get()) ??
     (await db.select().from(users).where(eq(users.phone, identifier)).get());
-  if (!user || !(await verifyPassword(parsed.data.password, user.passwordHash))) {
-    return c.json({ error: "Email or password is incorrect." }, 401);
-  }
+  if (!user) return c.json({ error: "Email or password is incorrect." }, 401);
+  const signed = await authResponse(c, "/api/auth/sign-in/email", {
+    email: user.email,
+    password: parsed.data.password,
+  });
+  if (!signed.ok) return c.json({ error: "Email or password is incorrect." }, 401);
+  await rehashLegacyPassword(db, user.id, parsed.data.password);
   const membership = await db.select().from(memberships).where(eq(memberships.userId, user.id)).get();
-  if (!membership) return c.json({ error: "This account has no workspace." }, 403);
-  const signed = await issueSession(c, user.id, membership.organizationId);
-  setCookie(c, COOKIE, signed, sessionCookie(c));
-  return c.json({ ok: true });
+  if (!membership) await ensureOwnerWorkspace(c.env, user.id, user.name, user.email);
+  const headers = new Headers({ "Content-Type": "application/json" });
+  copyAuthCookies(signed, headers);
+  return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
 });
 
 app.post("/api/auth/demo", async (c) => {
   const db = dbOf(c.env);
   await ensureHemprodSeed(db);
+  await ensureCredentialAccounts(db);
   const user = await db.select().from(users).where(eq(users.email, DEMO_EMAIL)).get();
   if (!user) return c.json({ error: "Demo workspace is unavailable." }, 500);
-  const signed = await issueSession(c, DEMO_USER_ID, DEMO_ORG_ID);
-  setCookie(c, COOKIE, signed, sessionCookie(c));
-  return c.json({ ok: true });
+  const signed = await authResponse(c, "/api/auth/sign-in/email", {
+    email: DEMO_EMAIL,
+    password: DEMO_PASSWORD,
+  });
+  if (!signed.ok) return c.json({ error: "Demo workspace is unavailable." }, 500);
+  await rehashLegacyPassword(db, user.id, DEMO_PASSWORD);
+  const headers = new Headers({ "Content-Type": "application/json" });
+  copyAuthCookies(signed, headers);
+  return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
 });
 
 app.post("/api/auth/signout", async (c) => {
-  const session = await readSession(c.env, getCookie(c, COOKIE));
-  if (session) {
-    await dbOf(c.env)
-      .delete(sessions)
-      .where(and(eq(sessions.id, session.id), eq(sessions.organizationId, session.organizationId)));
-  }
-  deleteCookie(c, COOKIE, { path: "/" });
-  return c.json({ ok: true });
+  const auth = createAuth(c.env, c.req.raw);
+  const signed = await auth.handler(
+    new Request(new URL("/api/auth/sign-out", c.req.url), {
+      method: "POST",
+      headers: c.req.raw.headers,
+    }),
+  );
+  const headers = new Headers({ "Content-Type": "application/json" });
+  copyAuthCookies(signed, headers);
+  return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
 });
 
 function isPublicApi(path: string) {
@@ -452,8 +425,13 @@ app.use("/api/*", async (c, next) => {
     await next();
     return;
   }
-  const session = await readSession(c.env, getCookie(c, COOKIE));
+  const session = await readAppSession(c.env, c.req.raw);
   if (!session) return c.json({ error: "Sign in required." }, 401);
+  if (!session.organizationId) {
+    const user = await dbOf(c.env).select().from(users).where(eq(users.id, session.userId)).get();
+    if (!user) return c.json({ error: "Sign in required." }, 401);
+    session.organizationId = await ensureOwnerWorkspace(c.env, user.id, user.name, user.email);
+  }
   c.set("userId", session.userId);
   c.set("organizationId", session.organizationId);
   const membership = await dbOf(c.env)
@@ -470,11 +448,14 @@ app.use("/api/*", async (c, next) => {
 });
 
 app.get("/api/auth/me", async (c) => {
-  const session = await readSession(c.env, getCookie(c, COOKIE));
+  const session = await readAppSession(c.env, c.req.raw);
   if (!session) return c.json({ error: "Sign in required." }, 401);
   const db = dbOf(c.env);
   const user = await db.select().from(users).where(eq(users.id, session.userId)).get();
   if (!user) return c.json({ error: "Sign in required." }, 401);
+  if (!session.organizationId) {
+    session.organizationId = await ensureOwnerWorkspace(c.env, user.id, user.name, user.email);
+  }
   const memberRows = await db.select().from(memberships).where(eq(memberships.userId, user.id));
   const workspaces = [];
   for (const member of memberRows) {
@@ -536,7 +517,7 @@ app.post("/api/onboarding/replay", async (c) => {
 });
 
 app.post("/api/auth/switch", async (c) => {
-  const session = await readSession(c.env, getCookie(c, COOKIE));
+  const session = await readAppSession(c.env, c.req.raw);
   if (!session) return c.json({ error: "Sign in required." }, 401);
   const body = z.object({ organizationId: z.string() }).safeParse(await c.req.json());
   if (!body.success) return c.json({ error: "Workspace is required." }, 400);
@@ -547,9 +528,9 @@ app.post("/api/auth/switch", async (c) => {
     .get();
   if (!membership) return c.json({ error: "You do not belong to that workspace." }, 403);
   await dbOf(c.env)
-    .update(sessions)
-    .set({ organizationId: body.data.organizationId })
-    .where(and(eq(sessions.id, session.id), eq(sessions.userId, session.userId)));
+    .update(authSessions)
+    .set({ activeOrganizationId: body.data.organizationId })
+    .where(eq(authSessions.id, session.id));
   return c.json({ ok: true });
 });
 
@@ -1626,11 +1607,11 @@ app.delete("/api/notes/:id", async (c) => {
 registerTeamProofRoutes(app, {
   dbOf,
   nowIso,
-  issueSession,
-  cookieSecure,
-  sessionCookie,
-  COOKIE,
-  SESSION_DAYS,
+});
+
+app.all("/api/auth/*", async (c) => {
+  const auth = createAuth(c.env, c.req.raw);
+  return auth.handler(c.req.raw);
 });
 
 app.notFound(async (c) => {
