@@ -1,4 +1,4 @@
-import { and, desc, eq, like, or } from "drizzle-orm";
+import { and, count, desc, eq, inArray, like, ne, or, sum } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -7,7 +7,7 @@ import { legacyFromLists, normalizeTaxPricing } from "../shared/locale";
 import type { DocumentTemplate, DocumentType, LineItem } from "../shared/types";
 import { newId } from "./crypto";
 import { createAuth, googleConfigured, type AuthEnv } from "./auth";
-import { ensureCredentialAccounts, rehashLegacyPassword } from "./auth-accounts";
+import { ensureCredentialAccountForUser } from "./auth-accounts";
 import { copyAuthCookies, readAppSession } from "./auth-session";
 import { brandingPatchFromPayload, defaultDocumentTerms, newWorkspaceBranding, requestCountry } from "./branding-defaults";
 import { mapBranding, mapClient, mapDocument, mapJob, mapMedia, mapNote, mapTechnician } from "./db/map";
@@ -27,12 +27,13 @@ import {
   technicians,
   users,
 } from "./db/schema";
-import { loadReviews, loadTasks, mapProof, technicianAssigned, technicianIdForUser } from "./proof";
+import { hydrateJobById, listJobsPage } from "./jobs-query";
+import { technicianAssigned, technicianIdForUser } from "./proof";
+import { storageOf, storedObjectResponse, verifySignedStorageRequest } from "./storage";
 import { isOffice, isOwner, isTechnician, technicianBlocked } from "./roles";
 import { registerTeamProofRoutes } from "./routes";
 import { DEMO_EMAIL, DEMO_PASSWORD, ensureHemprodSeed } from "./seed";
 import { LEEDS_DEMO_EMAIL, LEEDS_DEMO_PASSWORD, ensureLeedsSeed } from "./seed-leeds";
-import { ensureProof } from "./proof";
 
 type AppEnv = {
   Bindings: AuthEnv;
@@ -201,7 +202,7 @@ app.use("/api/*", async (c, next) => {
 
 type BrandingRow = typeof branding.$inferSelect;
 
-function logoResponse(row: BrandingRow | undefined, object: R2ObjectBody | null): Response | null {
+function logoResponse(row: BrandingRow | undefined, object: { body: ReadableStream | null; httpEtag?: string; etag?: string | null; writeHttpMetadata: (headers: Headers) => void } | null): Response | null {
   const dataUrl = row?.logoDataUrl;
   if (dataUrl?.startsWith("data:")) {
     const [meta, b64] = dataUrl.split(",");
@@ -216,17 +217,8 @@ function logoResponse(row: BrandingRow | undefined, object: R2ObjectBody | null)
   object.writeHttpMetadata(headers);
   if (!headers.get("Content-Type")) headers.set("Content-Type", "image/png");
   headers.set("Cache-Control", "private, no-cache");
-  headers.set("ETag", object.httpEtag);
+  headers.set("ETag", object.etag || object.httpEtag || "");
   return new Response(object.body, { headers });
-}
-
-async function sessionBranding(env: AuthEnv, request: Request) {
-  const session = await readAppSession(env, request);
-  if (!session) return null;
-  const db = dbOf(env);
-  const org = await db.select().from(organizations).where(eq(organizations.id, session.organizationId)).get();
-  const brand = await db.select().from(branding).where(eq(branding.organizationId, session.organizationId)).get();
-  return { session, org, brand };
 }
 
 const DEFAULT_MANIFEST = {
@@ -249,50 +241,50 @@ const DEFAULT_MANIFEST = {
   ],
 };
 
-// Dynamic web app manifest: a signed-in business with an uploaded logo gets its own name + logo as the install icon.
-app.get("/manifest.webmanifest", async (c) => {
-  let manifest: Record<string, unknown> = DEFAULT_MANIFEST;
-  try {
-    const found = await sessionBranding(c.env, c.req.raw);
-    const brand = found?.brand;
-    const hasLogo = Boolean(brand && (brand.logoKey || brand.logoDataUrl));
-    if (found && brand && hasLogo) {
-      const name = (brand.companyName || found.org?.name || "Site Loop").trim() || "Site Loop";
-      const shortName = name.length > 12 ? name.split(/\s+/)[0].slice(0, 12) : name;
-      const version = encodeURIComponent(brand.logoKey || "inline");
-      manifest = {
-        ...DEFAULT_MANIFEST,
-        id: `/?org=${encodeURIComponent(found.session.organizationId)}`,
-        name,
-        short_name: shortName,
-        icons: [
-          { src: `/api/organization/logo?v=${version}`, sizes: "any", type: "image/png", purpose: "any" },
-          { src: `/api/organization/logo?v=${version}`, sizes: "192x192", type: "image/png", purpose: "any" },
-          { src: `/api/organization/logo?v=${version}`, sizes: "512x512", type: "image/png", purpose: "any" },
-          { src: "/brand/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
-          { src: "/brand/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
-        ],
-      };
-    }
-  } catch (error) {
-    console.error(JSON.stringify({ message: "manifest lookup failed", error: String(error) }));
-  }
-  return new Response(JSON.stringify(manifest, null, 2), {
+// The installed app always uses the Site Loop name and logo.
+app.get("/manifest.webmanifest", () => {
+  return new Response(JSON.stringify(DEFAULT_MANIFEST, null, 2), {
     headers: {
       "Content-Type": "application/manifest+json",
-      "Cache-Control": "no-cache, private",
-      Vary: "Cookie",
+      "Cache-Control": "no-cache",
     },
+  });
+});
+
+function appEnvOf(env: Env) {
+  return env.APP_ENV || env.ENVIRONMENT || "production";
+}
+
+function publicOriginOf(env: Env, requestUrl: string) {
+  return env.BETTER_AUTH_URL || new URL(requestUrl).origin;
+}
+
+app.get("/api/config", (c) => {
+  const appEnv = appEnvOf(c.env);
+  return c.json({
+    appEnv,
+    publicOrigin: publicOriginOf(c.env, c.req.url),
+    testCopy: appEnv === "staging",
   });
 });
 
 app.get("/api/health", async (c) => {
   try {
-    await c.env.DB.prepare("SELECT 1").first();
-    await ensureHemprodSeed(dbOf(c.env));
-    await ensureLeedsSeed(dbOf(c.env));
-    await ensureCredentialAccounts(dbOf(c.env));
-    return c.json({ ok: true, app: "Site Loop" });
+    const result = await c.env.DB.prepare("SELECT 1 AS ok").run();
+    const duration = result.meta?.duration ?? null;
+    c.header("Server-Timing", `d1;dur=${duration ?? 0}`);
+    return c.json({
+      ok: true,
+      app: "Site Loop",
+      environment: appEnvOf(c.env),
+      appEnv: appEnvOf(c.env),
+      publicOrigin: publicOriginOf(c.env, c.req.url),
+      d1: {
+        duration,
+        rows_read: result.meta?.rows_read ?? null,
+        rows_written: result.meta?.rows_written ?? null,
+      },
+    });
   } catch (error) {
     console.error(JSON.stringify({ message: "health failed", error: error instanceof Error ? error.message : String(error) }));
     return c.json({ ok: false, error: "Database unavailable. Apply D1 migrations first." }, 503);
@@ -344,22 +336,27 @@ app.post("/api/auth/signup", async (c) => {
 app.post("/api/auth/signin", async (c) => {
   const parsed = signinSchema.safeParse(await c.req.json());
   if (!parsed.success) return c.json({ error: "Enter a valid email or phone and password." }, 400);
-  await ensureHemprodSeed(dbOf(c.env)).catch(() => undefined);
-  await ensureLeedsSeed(dbOf(c.env)).catch(() => undefined);
-  await ensureCredentialAccounts(dbOf(c.env));
   const db = dbOf(c.env);
   const identifier = parsed.data.email.trim();
   const email = identifier.toLowerCase();
+  if (email === "demo@hemprod.co.ke" || email.endsWith("@hemprod.co.ke")) {
+    await ensureHemprodSeed(db).catch(() => undefined);
+  }
+  if (email === LEEDS_DEMO_EMAIL) {
+    await ensureLeedsSeed(db).catch(() => undefined);
+  }
   const user =
     (await db.select().from(users).where(eq(users.email, email)).get()) ??
     (await db.select().from(users).where(eq(users.phone, identifier)).get());
   if (!user) return c.json({ error: "Email or password is incorrect." }, 401);
+  await ensureCredentialAccountForUser(db, user);
   const signed = await authResponse(c, "/api/auth/sign-in/email", {
     email: user.email,
     password: parsed.data.password,
   });
   if (!signed.ok) return c.json({ error: "Email or password is incorrect." }, 401);
-  await rehashLegacyPassword(db, user.id, parsed.data.password);
+  // Legacy PBKDF2 hashes stay in place. Rehashing to Better Auth scrypt on the same
+  // request measured ~120 ms CPU locally, far above the Workers Free 10 ms budget.
   const membership = await db.select().from(memberships).where(eq(memberships.userId, user.id)).get();
   if (!membership) await ensureOwnerWorkspace(c.env, user.id, user.name, user.email, requestCountry(c.req.raw));
   const headers = new Headers({ "Content-Type": "application/json" });
@@ -373,17 +370,16 @@ app.post("/api/auth/demo", async (c) => {
   const leeds = body.workspace === "leeds" || body.workspace === "uk";
   if (leeds) await ensureLeedsSeed(db);
   else await ensureHemprodSeed(db);
-  await ensureCredentialAccounts(db);
   const email = leeds ? LEEDS_DEMO_EMAIL : DEMO_EMAIL;
   const password = leeds ? LEEDS_DEMO_PASSWORD : DEMO_PASSWORD;
   const user = await db.select().from(users).where(eq(users.email, email)).get();
   if (!user) return c.json({ error: "Demo workspace is unavailable." }, 500);
+  await ensureCredentialAccountForUser(db, user);
   const signed = await authResponse(c, "/api/auth/sign-in/email", {
     email,
     password,
   });
   if (!signed.ok) return c.json({ error: "Demo workspace is unavailable." }, 500);
-  await rehashLegacyPassword(db, user.id, password);
   const headers = new Headers({ "Content-Type": "application/json" });
   copyAuthCookies(signed, headers);
   return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
@@ -406,6 +402,8 @@ function isPublicApi(path: string) {
   return (
     path.startsWith("/api/auth/") ||
     path === "/api/health" ||
+    path === "/api/config" ||
+    path === "/api/storage/object" ||
     path.startsWith("/api/public/") ||
     path.startsWith("/api/invites/")
   );
@@ -529,19 +527,58 @@ app.get("/api/dashboard", async (c) => {
   if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
   const org = c.get("organizationId");
   const db = dbOf(c.env);
-  const jobRows = await db.select().from(jobs).where(eq(jobs.organizationId, org)).orderBy(desc(jobs.updatedAt));
-  const docRows = await db.select().from(documents).where(eq(documents.organizationId, org)).orderBy(desc(documents.updatedAt));
-  const activeJobs = jobRows.filter((job) => job.status === "in_progress").length;
-  const unpaidInvoicesCents = docRows
-    .filter((doc) => doc.type === "invoice" && doc.status !== "paid")
-    .reduce((sum, doc) => sum + doc.totalCents, 0);
-  const pendingQuotations = docRows.filter((doc) => doc.type === "quotation" && doc.status !== "approved" && doc.status !== "paid").length;
+  const [activeRow, unpaidRow, pendingRow, recentJobRows, recentDocRows, approvedQuoteRows] = await Promise.all([
+    db
+      .select({ value: count() })
+      .from(jobs)
+      .where(and(eq(jobs.organizationId, org), eq(jobs.status, "in_progress")))
+      .get(),
+    db
+      .select({ value: sum(documents.totalCents) })
+      .from(documents)
+      .where(and(eq(documents.organizationId, org), eq(documents.type, "invoice"), ne(documents.status, "paid")))
+      .get(),
+    db
+      .select({ value: count() })
+      .from(documents)
+      .where(
+        and(
+          eq(documents.organizationId, org),
+          eq(documents.type, "quotation"),
+          ne(documents.status, "approved"),
+          ne(documents.status, "paid"),
+        ),
+      )
+      .get(),
+    db.select().from(jobs).where(eq(jobs.organizationId, org)).orderBy(desc(jobs.updatedAt)).limit(6),
+    db.select().from(documents).where(eq(documents.organizationId, org)).orderBy(desc(documents.updatedAt)).limit(6),
+    db
+      .select()
+      .from(documents)
+      .where(and(eq(documents.organizationId, org), eq(documents.type, "quotation"), eq(documents.status, "approved")))
+      .orderBy(desc(documents.updatedAt))
+      .limit(20),
+  ]);
+  const approvedJobIds = approvedQuoteRows.map((doc) => doc.jobId).filter((id): id is string => Boolean(id));
+  const approvedJobs = approvedJobIds.length
+    ? await db
+        .select()
+        .from(jobs)
+        .where(and(eq(jobs.organizationId, org), inArray(jobs.id, approvedJobIds)))
+    : [];
+  const jobsById = new Map(approvedJobs.map((job) => [job.id, job]));
+  const approvedQuotations = approvedQuoteRows.filter((doc) => {
+    if (!doc.jobId) return true;
+    const job = jobsById.get(doc.jobId);
+    return !job || job.status === "lead" || job.status === "quoted";
+  });
   return c.json({
-    activeJobs,
-    unpaidInvoicesCents,
-    pendingQuotations,
-    recentJobs: jobRows.slice(0, 6).map((row) => mapJob(row)),
-    recentDocuments: docRows.slice(0, 6).map((row) => mapDocument(row)),
+    activeJobs: Number(activeRow?.value ?? 0),
+    unpaidInvoicesCents: Number(unpaidRow?.value ?? 0),
+    pendingQuotations: Number(pendingRow?.value ?? 0),
+    recentJobs: recentJobRows.map((row) => mapJob(row)),
+    recentDocuments: recentDocRows.map((row) => mapDocument(row)),
+    approvedQuotations: approvedQuotations.map((row) => mapDocument(row)),
   });
 });
 
@@ -721,49 +758,7 @@ app.delete("/api/technicians/:id", async (c) => {
 });
 
 async function hydrateJob(env: Env, organizationId: string, jobId: string) {
-  const db = dbOf(env);
-  const row = await db
-    .select()
-    .from(jobs)
-    .where(and(eq(jobs.id, jobId), eq(jobs.organizationId, organizationId)))
-    .get();
-  if (!row) return null;
-  const client = row.clientId
-    ? await db
-        .select()
-        .from(clients)
-        .where(and(eq(clients.id, row.clientId), eq(clients.organizationId, organizationId)))
-        .get()
-    : null;
-  const assignmentRows = await db
-    .select()
-    .from(jobAssignments)
-    .where(and(eq(jobAssignments.jobId, row.id), eq(jobAssignments.organizationId, organizationId)));
-  const techRows = [];
-  for (const assignment of assignmentRows) {
-    const tech = await db
-      .select()
-      .from(technicians)
-      .where(and(eq(technicians.id, assignment.technicianId), eq(technicians.organizationId, organizationId)))
-      .get();
-    if (tech) techRows.push(mapTechnician(tech));
-  }
-  const docRows = await db
-    .select()
-    .from(documents)
-    .where(and(eq(documents.jobId, row.id), eq(documents.organizationId, organizationId)))
-    .orderBy(desc(documents.updatedAt));
-  const proof = await ensureProof(db, organizationId, row.id);
-  const tasks = await loadTasks(db, organizationId, row.id);
-  const reviews = await loadReviews(db, organizationId, row.id);
-  return mapJob(row, {
-    client: client ? mapClient(client) : null,
-    technicians: techRows,
-    documents: docRows.map((doc) => mapDocument(doc)),
-    tasks,
-    proof: mapProof(proof),
-    reviews,
-  });
+  return hydrateJobById(dbOf(env), organizationId, jobId);
 }
 
 async function assertJobVisible(c: { env: Env; get: (key: "organizationId" | "role" | "userId") => string }, jobId: string) {
@@ -782,21 +777,17 @@ async function assertJobVisible(c: { env: Env; get: (key: "organizationId" | "ro
 app.get("/api/jobs", async (c) => {
   if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
   const org = c.get("organizationId");
-  const status = c.req.query("status");
-  const q = c.req.query("q")?.trim();
-  const db = dbOf(c.env);
-  let rows = await db.select().from(jobs).where(eq(jobs.organizationId, org)).orderBy(desc(jobs.updatedAt));
-  if (status) rows = rows.filter((row) => row.status === status);
-  if (q) {
-    const needle = q.toLowerCase();
-    rows = rows.filter((row) => row.code.toLowerCase().includes(needle) || row.title.toLowerCase().includes(needle));
-  }
-  const hydrated = [];
-  for (const row of rows) {
-    const job = await hydrateJob(c.env, org, row.id);
-    if (job) hydrated.push(job);
-  }
-  return c.json(hydrated);
+  const status = c.req.query("status") || undefined;
+  const q = c.req.query("q")?.trim() || undefined;
+  const cursor = c.req.query("cursor") || undefined;
+  const limitRaw = Number(c.req.query("limit") ?? "50");
+  const page = await listJobsPage(dbOf(c.env), org, {
+    status,
+    q,
+    cursor,
+    limit: Number.isFinite(limitRaw) ? limitRaw : 50,
+  });
+  return c.json(page);
 });
 
 const jobSchema = z.object({
@@ -1439,12 +1430,13 @@ app.post("/api/branding/upload", async (c) => {
   const key = `${org}/${kind}`;
   let storedInR2 = false;
   try {
-    if (c.env.UPLOADS) {
-      await c.env.UPLOADS.put(key, bytes, { httpMetadata: { contentType: file.type || "image/png" } });
+    const storage = storageOf(c.env);
+    if (storage) {
+      await storage.put(key, bytes, { contentType: file.type || "image/png" });
       storedInR2 = true;
     }
   } catch (error) {
-    console.error(JSON.stringify({ message: "r2 upload failed, falling back to data URL", error: String(error) }));
+    console.error(JSON.stringify({ message: "storage upload failed, falling back to data URL", error: String(error) }));
   }
 
   const patch: Record<string, string | null> = {};
@@ -1489,14 +1481,11 @@ app.get("/api/files/:organizationId/:kind", async (c) => {
     return new Response(bytes, { headers: { "Content-Type": contentType, "Cache-Control": "private, max-age=60" } });
   }
   const key = kind === "logo" ? row.logoKey : kind === "stamp" ? row.stampKey : row.signatureKey;
-  if (!key || !c.env.UPLOADS) return c.json({ error: "Not found." }, 404);
-  const object = await c.env.UPLOADS.get(key);
+  const storage = storageOf(c.env);
+  if (!key || !storage) return c.json({ error: "Not found." }, 404);
+  const object = await storage.get(key);
   if (!object) return c.json({ error: "Not found." }, 404);
-  const headers = new Headers();
-  object.writeHttpMetadata(headers);
-  headers.set("Cache-Control", "private, max-age=60");
-  headers.set("ETag", object.httpEtag);
-  return new Response(object.body, { headers });
+  return storedObjectResponse(object, "image/png", "private, max-age=60");
 });
 
 
@@ -1505,8 +1494,9 @@ app.get("/api/organization/logo", async (c) => {
   const org = c.get("organizationId");
   const row = await dbOf(c.env).select().from(branding).where(eq(branding.organizationId, org)).get();
   if (!row) return c.json({ error: "Not found." }, 404);
-  let object: R2ObjectBody | null = null;
-  if (!row.logoDataUrl && row.logoKey && c.env.UPLOADS) object = await c.env.UPLOADS.get(row.logoKey);
+  let object: Awaited<ReturnType<NonNullable<ReturnType<typeof storageOf>>["get"]>> = null;
+  const storage = storageOf(c.env);
+  if (!row.logoDataUrl && row.logoKey && storage) object = await storage.get(row.logoKey);
   const response = logoResponse(row, object);
   return response ?? c.json({ error: "Not found." }, 404);
 });
@@ -1518,9 +1508,10 @@ app.delete("/api/branding/logo", async (c) => {
   const db = dbOf(c.env);
   const row = await db.select().from(branding).where(eq(branding.organizationId, org)).get();
   if (!row) return c.json({ error: "Branding not found." }, 404);
-  if (row.logoKey && c.env.UPLOADS) {
+  const storage = storageOf(c.env);
+  if (row.logoKey && storage) {
     try {
-      await c.env.UPLOADS.delete(row.logoKey);
+      await storage.delete(row.logoKey);
     } catch (error) {
       console.error(JSON.stringify({ message: "logo delete failed", error: String(error) }));
     }
@@ -1536,7 +1527,11 @@ app.get("/api/jobs/:id/media", async (c) => {
   const visible = await assertJobVisible(c, c.req.param("id"));
   if (!visible.ok) return c.json({ error: visible.error }, visible.status);
   const jobId = c.req.param("id");
-  const rows = await dbOf(c.env).select().from(media).where(eq(media.jobId, jobId)).orderBy(desc(media.createdAt));
+  const rows = await dbOf(c.env)
+    .select()
+    .from(media)
+    .where(and(eq(media.jobId, jobId), eq(media.organizationId, c.get("organizationId"))))
+    .orderBy(desc(media.createdAt));
   return c.json(rows.map(mapMedia));
 });
 
@@ -1545,7 +1540,8 @@ app.post("/api/jobs/:id/media", async (c) => {
   if (!visible.ok) return c.json({ error: visible.error }, visible.status);
   const org = c.get("organizationId");
   const jobId = c.req.param("id");
-  if (!c.env.UPLOADS) return c.json({ error: "Storage is not configured." }, 500);
+  const storage = storageOf(c.env);
+  if (!storage) return c.json({ error: "Storage is not configured." }, 500);
   const form = await c.req.formData();
   const file = form.get("file");
   const kind = String(form.get("kind") ?? "");
@@ -1568,16 +1564,14 @@ app.post("/api/jobs/:id/media", async (c) => {
   const thumbBlob =
     thumb && typeof (thumb as File).arrayBuffer === "function" ? (thumb as File) : null;
   try {
-    await c.env.UPLOADS.put(key, new Uint8Array(await file.arrayBuffer()), {
-      httpMetadata: { contentType: mime },
-    });
+    await storage.put(key, new Uint8Array(await file.arrayBuffer()), { contentType: mime });
     let thumbKey: string | null = null;
     let thumbBytes: number | null = null;
     if (isImage && thumbBlob && thumbBlob.size > 0) {
       thumbKey = `${key}.thumb`;
       thumbBytes = thumbBlob.size;
-      await c.env.UPLOADS.put(thumbKey, new Uint8Array(await thumbBlob.arrayBuffer()), {
-        httpMetadata: { contentType: thumbBlob.type || "image/webp" },
+      await storage.put(thumbKey, new Uint8Array(await thumbBlob.arrayBuffer()), {
+        contentType: thumbBlob.type || "image/webp",
       });
     }
     const row = (
@@ -1632,13 +1626,11 @@ app.get("/api/media/:id", async (c) => {
   }
   const key = c.req.query("variant") === "thumb" ? row.thumbKey || row.storageKey : row.storageKey;
   if (!key) return c.json({ error: "Not found." }, 404);
-  if (!c.env.UPLOADS) return c.json({ error: "File missing." }, 404);
-  const object = await c.env.UPLOADS.get(key);
+  const storage = storageOf(c.env);
+  if (!storage) return c.json({ error: "File missing." }, 404);
+  const object = await storage.get(key);
   if (!object) return c.json({ error: "File missing." }, 404);
-  c.header("Cache-Control", "private, max-age=86400");
-  return new Response(object.body, {
-    headers: { "Content-Type": row.mimeType, "Content-Length": String(object.size) },
-  });
+  return storedObjectResponse(object, row.mimeType, "private, max-age=86400");
 });
 
 app.delete("/api/media/:id", async (c) => {
@@ -1647,8 +1639,9 @@ app.delete("/api/media/:id", async (c) => {
   const row = await dbOf(c.env).select().from(media).where(eq(media.id, id)).get();
   if (!row || row.organizationId !== org) return c.json({ error: "Not found." }, 404);
   try {
-    if (row.storageKey) await c.env.UPLOADS.delete(row.storageKey);
-    if (row.thumbKey) await c.env.UPLOADS.delete(row.thumbKey);
+    const storage = storageOf(c.env);
+    if (storage && row.storageKey) await storage.delete(row.storageKey);
+    if (storage && row.thumbKey) await storage.delete(row.thumbKey);
   } catch (error) {
     console.error(JSON.stringify({ message: "media delete failed", error: String(error) }));
   }
@@ -1660,7 +1653,11 @@ app.get("/api/jobs/:id/notes", async (c) => {
   const visible = await assertJobVisible(c, c.req.param("id"));
   if (!visible.ok) return c.json({ error: visible.error }, visible.status);
   const jobId = c.req.param("id");
-  const rows = await dbOf(c.env).select().from(notes).where(eq(notes.jobId, jobId)).orderBy(desc(notes.createdAt));
+  const rows = await dbOf(c.env)
+    .select()
+    .from(notes)
+    .where(and(eq(notes.jobId, jobId), eq(notes.organizationId, c.get("organizationId"))))
+    .orderBy(desc(notes.createdAt));
   return c.json(rows.map(mapNote));
 });
 
@@ -1696,6 +1693,16 @@ app.delete("/api/notes/:id", async (c) => {
   if (!row || row.organizationId !== org) return c.json({ error: "Not found." }, 404);
   await dbOf(c.env).delete(notes).where(eq(notes.id, id));
   return c.json({ ok: true });
+});
+
+app.get("/api/storage/object", async (c) => {
+  const key = await verifySignedStorageRequest(c.env, new URL(c.req.url));
+  if (!key) return c.json({ error: "Not found." }, 404);
+  const storage = storageOf(c.env);
+  if (!storage) return c.json({ error: "Not found." }, 404);
+  const object = await storage.get(key);
+  if (!object) return c.json({ error: "Not found." }, 404);
+  return storedObjectResponse(object, "application/octet-stream", "private, max-age=60");
 });
 
 registerTeamProofRoutes(app, {

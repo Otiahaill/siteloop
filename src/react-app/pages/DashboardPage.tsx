@@ -8,7 +8,7 @@ import { consumeProductTourRequest, peekProductTourRequest } from "../tour";
 import { useSession } from "../session";
 
 export function DashboardPage() {
-  const { cache, revalidateDashboard, revalidateDocuments, revalidateJobs } = useCache();
+  const { cache, revalidateDashboard } = useCache();
   const { role } = useSession();
   const { money } = useOrgFormat();
   const data = cache.dashboard;
@@ -18,9 +18,7 @@ export function DashboardPage() {
 
   useEffect(() => {
     void revalidateDashboard();
-    void revalidateDocuments();
-    void revalidateJobs();
-  }, [revalidateDashboard, revalidateDocuments, revalidateJobs]);
+  }, [revalidateDashboard]);
 
   useEffect(() => {
     if (params.get("tour") === "1" || peekProductTourRequest()) {
@@ -81,24 +79,14 @@ export function DashboardPage() {
           <div className="kpi">{data.pendingQuotations}</div>
         </div>
       </div>
-      {(cache.documents ?? []).some((doc) => {
-        if (doc.type !== "quotation" || doc.status !== "approved") return false;
-        const job = (cache.jobs ?? []).find((item) => item.id === doc.jobId);
-        return !doc.jobId || !job || job.status === "lead" || job.status === "quoted";
-      }) ? (
+      {(data.approvedQuotations ?? []).length ? (
         <div className="card stack">
           <h3>APPROVED QUOTATIONS</h3>
-          {(cache.documents ?? [])
-            .filter((doc) => {
-              if (doc.type !== "quotation" || doc.status !== "approved") return false;
-              const job = (cache.jobs ?? []).find((item) => item.id === doc.jobId);
-              return !doc.jobId || !job || job.status === "lead" || job.status === "quoted";
-            })
-            .map((doc) => (
-              <button key={doc.id} className="btn" type="button" onClick={() => navigate(`/documents/${doc.id}`)}>
-                {doc.number} · Start job from quote
-              </button>
-            ))}
+          {(data.approvedQuotations ?? []).map((doc) => (
+            <button key={doc.id} className="btn" type="button" onClick={() => navigate(`/documents/${doc.id}`)}>
+              {doc.number} · Start job from quote
+            </button>
+          ))}
         </div>
       ) : null}
       <div className="card dash-actions">

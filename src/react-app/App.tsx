@@ -25,6 +25,8 @@ import { PublicDocumentPage } from "./pages/PublicDocumentPage";
 import { JobProofPage } from "./pages/JobProofPage";
 import { CacheProvider } from "./cache-context";
 import { useAppIdentity } from "./app-identity";
+import { UpdateBanner } from "./components/UpdateBanner";
+import { TestCopyBanner } from "./components/TestCopyBanner";
 
 function Gate() {
   const { loading, user, onboardingCompleted, branding, role } = useSession();
@@ -62,6 +64,8 @@ export function App() {
   return (
     <SessionProvider>
       <CacheProvider>
+        <TestCopyBanner />
+        <UpdateBanner />
         <Routes>
           <Route path="/join/:token" element={<JoinPage />} />
           <Route path="/r/:token" element={<ClientReportPage />} />

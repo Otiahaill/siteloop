@@ -9,21 +9,22 @@ import { PendingSyncTag, isPending } from "../components/SyncStatus";
 import { JobBadge, Modal, initials } from "../components/ui";
 
 export function JobsPage() {
-  const { cache, revalidateJobs, revalidateClients, upsertJob } = useCache();
+  const { cache, revalidateJobs, loadMoreJobs, revalidateClients, upsertJob } = useCache();
   const jobs = cache.jobs ?? [];
   const jobsReady = cache.jobs !== null;
   const clients = cache.clients ?? [];
   const [status, setStatus] = useState<JobStatus | "all">("all");
   const [query, setQuery] = useState("");
+  const [loadingMore, setLoadingMore] = useState(false);
   const [params, setParams] = useSearchParams();
   const [open, setOpen] = useState(params.get("new") === "1");
   const navigate = useNavigate();
   const { money } = useOrgFormat();
 
   useEffect(() => {
-    void revalidateJobs();
+    void revalidateJobs({ status, q: query.trim() || undefined });
     void revalidateClients();
-  }, [revalidateJobs, revalidateClients]);
+  }, [revalidateJobs, revalidateClients, status, query]);
 
   const filtered = useMemo(
     () =>
@@ -117,6 +118,19 @@ export function JobsPage() {
         })}
         {jobsReady && !filtered.length ? <div className="empty">No jobs in this view.</div> : null}
       </div>
+      {cache.jobsNextCursor ? (
+        <button
+          className="btn"
+          type="button"
+          disabled={loadingMore}
+          onClick={() => {
+            setLoadingMore(true);
+            void loadMoreJobs({ status, q: query.trim() || undefined }).finally(() => setLoadingMore(false));
+          }}
+        >
+          {loadingMore ? "Loading…" : "Load more jobs"}
+        </button>
+      ) : null}
       {open ? (
         <Modal
           title="Create job"

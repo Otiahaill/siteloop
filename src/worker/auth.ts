@@ -50,7 +50,10 @@ const NATIVE_ORIGINS = ["https://localhost", "http://localhost", "capacitor://lo
 
 export type AuthEnv = Env & {
   BETTER_AUTH_SECRET?: string;
+  SESSION_SECRET?: string;
   BETTER_AUTH_URL?: string;
+  APP_ENV?: string;
+  ENVIRONMENT?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   GOOGLE_BUSINESS_REVIEWS?: string;
@@ -89,7 +92,7 @@ export function createAuth(env: AuthEnv, request: Request) {
     secret: authSecret(env),
     baseURL: env.BETTER_AUTH_URL || url.origin,
     basePath: "/api/auth",
-    trustedOrigins: [url.origin, "https://app.siteloop.site", ...NATIVE_ORIGINS],
+    trustedOrigins: [url.origin, "https://app.siteloop.site", "https://staging.siteloop.site", ...NATIVE_ORIGINS],
     database: drizzleAdapter(db, {
       provider: "sqlite",
       schema: {

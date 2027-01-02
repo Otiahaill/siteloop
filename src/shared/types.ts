@@ -316,6 +316,7 @@ export type DashboardPayload = {
   pendingQuotations: number;
   recentJobs: Job[];
   recentDocuments: DocumentRecord[];
+  approvedQuotations: DocumentRecord[];
 };
 
 export const JOB_STATUSES: JobStatus[] = ["lead", "quoted", "in_progress", "completed", "paid"];

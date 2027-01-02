@@ -11,7 +11,7 @@ export function JobProofPage() {
   const navigate = useNavigate();
 
   useEffect(() => {
-    void revalidateJobs();
+    void revalidateJobs({ all: true });
   }, [revalidateJobs]);
 
   const rows = useMemo(

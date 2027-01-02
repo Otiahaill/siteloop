@@ -2,9 +2,10 @@ import { useEffect, useMemo, useState } from "react";
 import type { Job, JobTask, Technician } from "../../shared/types";
 import { get, patch, post } from "../api";
 import { initials } from "../components/ui";
-import { HemprodMark } from "../components/Marks";
+import { SiteLoopMark } from "../components/Marks";
 import { apiUrl } from "../lib/api-base";
 import { useSession } from "../session";
+import { beginUpload, endUpload } from "../lib/pending-uploads";
 
 function jobStatusLabel(job: Job) {
   if (job.proof?.status === "submitted") return "Awaiting approval";
@@ -31,10 +32,15 @@ async function uploadPhoto(jobId: string, taskId: string, slot: "before" | "afte
   form.set("file", file);
   form.set("taskId", taskId);
   form.set("slot", slot);
-  const response = await fetch(apiUrl(`/api/field/jobs/${jobId}/photos`), { method: "POST", body: form, credentials: "include" });
-  const data = (await response.json()) as { job?: Job; error?: string };
-  if (!response.ok) throw new Error(data.error || "Upload failed");
-  return data.job!;
+  beginUpload();
+  try {
+    const response = await fetch(apiUrl(`/api/field/jobs/${jobId}/photos`), { method: "POST", body: form, credentials: "include" });
+    const data = (await response.json()) as { job?: Job; error?: string };
+    if (!response.ok) throw new Error(data.error || "Upload failed");
+    return data.job!;
+  } finally {
+    endUpload();
+  }
 }
 
 export function TechnicianApp() {
@@ -83,10 +89,8 @@ export function TechnicianApp() {
       <header className="tech-top">
         <div className="spread">
           <div className="brand">
-            <HemprodMark size={28} />
-            <span className="brand-name">
-              SITELOOP <span>FIELD</span>
-            </span>
+            <SiteLoopMark size={28} surface="dark" />
+            <span className="brand-name">Site Loop</span>
           </div>
           <div className="avatar">{initials(user?.name || "SL")}</div>
         </div>

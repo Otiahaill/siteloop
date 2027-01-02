@@ -5,6 +5,7 @@ export type ClientDetail = { client: Client; jobs: Job[]; totalBilledCents: numb
 export type OrgCache = {
   dashboard: DashboardPayload | null;
   jobs: Job[] | null;
+  jobsNextCursor: string | null;
   clients: Client[] | null;
   technicians: Technician[] | null;
   documents: DocumentRecord[] | null;
@@ -25,6 +26,7 @@ export function emptyCache(): OrgCache {
   return {
     dashboard: null,
     jobs: null,
+    jobsNextCursor: null,
     clients: null,
     technicians: null,
     documents: null,

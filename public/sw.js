@@ -1,14 +1,22 @@
-const CACHE = "siteloop-shell-v12";
+const CACHE = "siteloop-shell-v13";
 const SHELL = ["/", "/index.html", "/brand/icon-192.png", "/brand/icon-512.png", "/brand/siteloop-mark-light.png", "/brand/siteloop-mark-dark.png", "/favicon.png"];
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));
+  // Wait for the page to activate this worker. Never skipWaiting here: a technician
+  // may still have unsynced uploads queued.
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)));
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys().then((keys) => Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key)))).then(() => self.clients.claim()),
   );
+});
+
+self.addEventListener("message", (event) => {
+  if (event.data === "SKIP_WAITING" || event.data?.type === "SKIP_WAITING") {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener("fetch", (event) => {

@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import type { Hono } from "hono";
 import { z } from "zod";
@@ -30,7 +30,9 @@ import {
   technicianAssigned,
   technicianIdForUser,
 } from "./proof";
+import { hydrateJobs } from "./jobs-query";
 import { isOffice, isOwner } from "./roles";
+import { storageOf, storedObjectResponse, type StorageEnv } from "./storage";
 import {
   exchangeGoogleCode,
   googleAuthUrl,
@@ -217,14 +219,16 @@ export function registerTeamProofRoutes(app: Hono<AppEnv>, helpers: Helpers) {
       if (!techId) return c.json([]);
       jobIds = await assignedJobIds(db, org, techId);
     }
-    const rows = await db.select().from(jobs).where(eq(jobs.organizationId, org)).orderBy(desc(jobs.updatedAt));
-    const filtered = jobIds ? rows.filter((row) => jobIds!.includes(row.id)) : rows;
-    const hydrated = [];
-    for (const row of filtered) {
-      const job = await hydrateAssignedJob(db, org, row.id);
-      if (job) hydrated.push(job);
-    }
-    return c.json(hydrated);
+    const rows = jobIds
+      ? jobIds.length
+        ? await db
+            .select()
+            .from(jobs)
+            .where(and(eq(jobs.organizationId, org), inArray(jobs.id, jobIds)))
+            .orderBy(desc(jobs.updatedAt))
+        : []
+      : await db.select().from(jobs).where(eq(jobs.organizationId, org)).orderBy(desc(jobs.updatedAt));
+    return c.json(await hydrateJobs(db, org, rows));
   });
 
   app.get("/api/field/jobs/:id", async (c) => {
@@ -424,9 +428,10 @@ export function registerTeamProofRoutes(app: Hono<AppEnv>, helpers: Helpers) {
       for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
       return new Response(bytes, { headers: { "Content-Type": contentType } });
     }
-    if (row.logoKey && c.env.UPLOADS) {
-      const object = await c.env.UPLOADS.get(row.logoKey);
-      if (object) return new Response(object.body, { headers: { "Content-Type": object.httpMetadata?.contentType || "image/png" } });
+    const storage = storageOf(c.env);
+    if (row.logoKey && storage) {
+      const object = await storage.get(row.logoKey);
+      if (object) return storedObjectResponse(object, "image/png", "public, max-age=60");
     }
     return c.json({ error: "Not found." }, 404);
   });
@@ -448,10 +453,11 @@ export function registerTeamProofRoutes(app: Hono<AppEnv>, helpers: Helpers) {
       for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
       return new Response(bytes, { headers: { "Content-Type": contentType } });
     }
-    if (!c.env.UPLOADS) return c.json({ error: "Not found." }, 404);
-    const object = await c.env.UPLOADS.get(row.storageKey);
+    const storage = storageOf(c.env);
+    if (!storage) return c.json({ error: "Not found." }, 404);
+    const object = await storage.get(row.storageKey);
     if (!object) return c.json({ error: "Not found." }, 404);
-    return new Response(object.body, { headers: { "Content-Type": row.mimeType } });
+    return storedObjectResponse(object, row.mimeType, "private, max-age=60");
   });
 
   app.post("/api/public/reports/:token/review", async (c) => {
@@ -525,8 +531,9 @@ export function registerTeamProofRoutes(app: Hono<AppEnv>, helpers: Helpers) {
     let dataUrl: string | null = null;
     let stored = false;
     try {
-      if (c.env.UPLOADS) {
-        await c.env.UPLOADS.put(storageKey, bytes, { httpMetadata: { contentType: mime } });
+      const storage = storageOf(c.env);
+      if (storage) {
+        await storage.put(storageKey, bytes, { contentType: mime });
         stored = true;
       }
     } catch {
@@ -755,11 +762,12 @@ export function registerTeamProofRoutes(app: Hono<AppEnv>, helpers: Helpers) {
     if (!(file instanceof File)) return c.json({ error: "Choose a hero image." }, 400);
     const bytes = new Uint8Array(await file.arrayBuffer());
     const key = `${row.organizationId}/forms/${row.id}/hero`;
-    if (c.env.UPLOADS) await c.env.UPLOADS.put(key, bytes, { httpMetadata: { contentType: file.type || "image/jpeg" } });
+    const storage = storageOf(c.env);
+    if (storage) await storage.put(key, bytes, { contentType: file.type || "image/jpeg" });
     let binary = "";
     for (const byte of bytes) binary += String.fromCharCode(byte);
     const dataUrl = `data:${file.type || "image/jpeg"};base64,${btoa(binary)}`;
-    await dbOf(c.env).update(forms).set({ heroKey: c.env.UPLOADS ? key : null, heroDataUrl: dataUrl, updatedAt: nowIso() }).where(eq(forms.id, row.id));
+    await dbOf(c.env).update(forms).set({ heroKey: storage ? key : null, heroDataUrl: dataUrl, updatedAt: nowIso() }).where(eq(forms.id, row.id));
     return c.json({ ok: true });
   });
 
@@ -919,10 +927,11 @@ export function registerTeamProofRoutes(app: Hono<AppEnv>, helpers: Helpers) {
   });
 }
 
-async function heroResponse(env: { UPLOADS?: R2Bucket }, row: { heroKey: string | null; heroDataUrl: string | null }) {
-  if (row.heroKey && env.UPLOADS) {
-    const object = await env.UPLOADS.get(row.heroKey);
-    if (object) return new Response(object.body, { headers: { "Content-Type": object.httpMetadata?.contentType || "image/jpeg" } });
+async function heroResponse(env: StorageEnv, row: { heroKey: string | null; heroDataUrl: string | null }) {
+  const storage = storageOf(env);
+  if (row.heroKey && storage) {
+    const object = await storage.get(row.heroKey);
+    if (object) return storedObjectResponse(object, "image/jpeg", "private, max-age=60");
   }
   if (row.heroDataUrl?.startsWith("data:")) {
     const [meta, b64] = row.heroDataUrl.split(",");
