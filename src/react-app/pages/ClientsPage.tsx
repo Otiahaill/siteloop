@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { formatKes } from "../../shared/money";
+import { presetForCountry } from "../../shared/locale";
 import type { Client } from "../../shared/types";
+import { useOrgFormat } from "../lib/org-format";
+import { useSession } from "../session";
 import { post } from "../api";
 import { useCache } from "../cache-context";
 import { PendingSyncTag, isPending } from "../components/SyncStatus";
@@ -18,6 +20,9 @@ export function ClientsPage() {
   const [params, setParams] = useSearchParams();
   const [open, setOpen] = useState(params.get("new") === "1");
   const navigate = useNavigate();
+  const { money, phone } = useOrgFormat();
+  const { branding } = useSession();
+  const taxIdLabel = presetForCountry(branding?.country).clientTaxIdLabel;
 
   useEffect(() => {
     void revalidateClients();
@@ -75,12 +80,12 @@ export function ClientsPage() {
                   <PendingSyncTag pending={isPending(client)} />
                 </div>
                 <div className="record-sub">
-                  {client.contactPerson || "No contact"} · <span className="mono">{client.phone || "No phone"}</span>
+                  {client.contactPerson || "No contact"} · <span className="mono">{client.phone ? phone(client.phone) : "No phone"}</span>
                 </div>
                 <div className="record-foot">
                   <div className="record-meta">
                     <span>{jobCount} {jobCount === 1 ? "job" : "jobs"}</span>
-                    <span className="mono">{formatKes(billed)}</span>
+                    <span className="mono">{money(billed)}</span>
                   </div>
                   {client.kraPin ? <span className="badge badge-steel mono">{client.kraPin}</span> : <span />}
                 </div>
@@ -115,7 +120,7 @@ export function ClientsPage() {
                 <input name="email" />
               </label>
               <label className="field">
-                <span>KRA PIN</span>
+                <span>{taxIdLabel}</span>
                 <input name="kraPin" />
               </label>
             </div>

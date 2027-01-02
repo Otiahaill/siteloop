@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { formatKes } from "../../shared/money";
 import { useCache } from "../cache-context";
+import { useOrgFormat } from "../lib/org-format";
 import { DASHBOARD_TOUR_STEPS, SpotlightTour } from "../components/SpotlightTour";
 import { DocBadge, JobBadge } from "../components/ui";
 import { consumeProductTourRequest, peekProductTourRequest } from "../tour";
@@ -10,6 +10,7 @@ import { useSession } from "../session";
 export function DashboardPage() {
   const { cache, revalidateDashboard } = useCache();
   const { role } = useSession();
+  const { money } = useOrgFormat();
   const data = cache.dashboard;
   const [tourOpen, setTourOpen] = useState(() => peekProductTourRequest());
   const navigate = useNavigate();
@@ -57,7 +58,7 @@ export function DashboardPage() {
         </div>
         <div className="dash-row">
           <span>Unpaid invoices</span>
-          <strong className="mono">{formatKes(data.unpaidInvoicesCents)}</strong>
+          <strong className="mono">{money(data.unpaidInvoicesCents)}</strong>
         </div>
         <div className="dash-row">
           <span>Pending quotations</span>
@@ -71,7 +72,7 @@ export function DashboardPage() {
         </div>
         <div className="card">
           <h3>UNPAID INVOICES</h3>
-          <div className="kpi mono">{formatKes(data.unpaidInvoicesCents)}</div>
+          <div className="kpi mono">{money(data.unpaidInvoicesCents)}</div>
         </div>
         <div className="card">
           <h3>PENDING QUOTATIONS</h3>

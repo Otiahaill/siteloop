@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
-import { formatDate, formatMoney, lineAmountCents } from "../../shared/money";
+import { businessIdLines, invoiceHeading, invoiceKicker, paymentMethodLines } from "../../shared/locale";
+import { formatAmount, formatDate, lineAmountCents } from "../../shared/money";
 import type { Branding, DocumentRecord, DocumentTemplate, Job, Technician } from "../../shared/types";
 import { DOCUMENT_TYPE_LABEL } from "../../shared/types";
 import { apiUrl } from "../lib/api-base";
@@ -13,10 +14,10 @@ type Props = {
   technicians?: Technician[];
 };
 
-function docHeading(document: DocumentRecord): string {
+function docHeading(document: DocumentRecord, branding: Branding): string {
   switch (document.type) {
     case "invoice":
-      return document.invoiceKind === "proforma" ? "PROFORMA INVOICE" : "TAX INVOICE";
+      return invoiceHeading(document, branding);
     case "quotation":
       return "QUOTATION";
     case "letterhead":
@@ -28,10 +29,10 @@ function docHeading(document: DocumentRecord): string {
   }
 }
 
-function docKicker(document: DocumentRecord): string {
+function docKicker(document: DocumentRecord, branding: Branding): string {
   switch (document.type) {
     case "invoice":
-      return document.invoiceKind === "proforma" ? "Commercial Proforma" : "Tax Billing Statement";
+      return invoiceKicker(document, branding);
     case "quotation":
       return "Commercial Estimate";
     case "letterhead":
@@ -49,7 +50,7 @@ function ContactLines({ branding, inline = false }: { branding: Branding; inline
     branding.phone,
     branding.email,
     branding.website,
-    branding.kraPin ? `KRA PIN ${branding.kraPin}` : "",
+    ...businessIdLines(branding.businessIds ?? []).map((item) => `${item.label} ${item.value}`),
   ].filter(Boolean);
 
   if (inline) {
@@ -61,37 +62,27 @@ function ContactLines({ branding, inline = false }: { branding: Branding; inline
       {branding.phone ? <div className="mono">{branding.phone}</div> : null}
       {branding.email ? <div>{branding.email}</div> : null}
       {branding.website ? <div>{branding.website}</div> : null}
-      {branding.kraPin ? <div className="mono">KRA PIN {branding.kraPin}</div> : null}
+      {businessIdLines(branding.businessIds ?? []).map((item) => (
+        <div className="mono" key={`${item.label}-${item.value}`}>
+          {item.label} {item.value}
+        </div>
+      ))}
     </div>
   );
 }
 
 function PaymentDetails({ branding, compact = false }: { branding: Branding; compact?: boolean }) {
-  if (!branding.mpesaPaybill && !branding.mpesaTill && !branding.bankName) return null;
+  const lines = (branding.paymentMethods ?? []).flatMap((method) => paymentMethodLines(method));
+  if (!lines.length) return null;
   return (
     <div className={`pay-box${compact ? " compact" : ""}`}>
       <div className="doc-kicker">Payment details</div>
-      {branding.mpesaPaybill ? (
-        <div className="pay-row">
-          <span>M-Pesa Paybill</span>
-          <strong className="mono">{branding.mpesaPaybill}</strong>
+      {lines.map((line) => (
+        <div className="pay-row" key={`${line.label}-${line.value}`}>
+          <span>{line.label}</span>
+          <strong className="mono">{line.value}</strong>
         </div>
-      ) : null}
-      {branding.mpesaTill ? (
-        <div className="pay-row">
-          <span>M-Pesa Till</span>
-          <strong className="mono">{branding.mpesaTill}</strong>
-        </div>
-      ) : null}
-      {branding.bankName ? (
-        <div className="pay-row">
-          <span>{branding.bankName}</span>
-          <strong className="mono">
-            {branding.bankAccount}
-            {branding.bankBranch ? ` · ${branding.bankBranch}` : ""}
-          </strong>
-        </div>
-      ) : null}
+      ))}
     </div>
   );
 }
@@ -124,8 +115,8 @@ function LineItemsTable({
             <td>{item.description}</td>
             <td className="num mono">{item.qty}</td>
             <td>{item.unit}</td>
-            <td className="num mono">{formatMoney(item.rateCents)}</td>
-            <td className="num mono">{formatMoney(lineAmountCents(item))}</td>
+            <td className="num mono">{formatAmount(item.rateCents)}</td>
+            <td className="num mono">{formatAmount(lineAmountCents(item))}</td>
           </tr>
         ))}
       </tbody>
@@ -138,23 +129,31 @@ function TotalsBlock({ document, branding }: { document: DocumentRecord; brandin
     <div className="doc-totals">
       <div className="tot-row">
         <span>Subtotal</span>
-        <span className="mono">{formatMoney(document.subtotalCents)}</span>
+        <span className="mono">{formatAmount(document.subtotalCents, branding.locale)}</span>
       </div>
       {document.discountCents > 0 ? (
         <div className="tot-row">
           <span>Discount</span>
-          <span className="mono">-{formatMoney(document.discountCents)}</span>
+          <span className="mono">-{formatAmount(document.discountCents, branding.locale)}</span>
         </div>
       ) : null}
-      {document.vatEnabled ? (
-        <div className="tot-row">
-          <span>VAT ({document.vatPercent}%)</span>
-          <span className="mono">{formatMoney(document.vatCents)}</span>
-        </div>
-      ) : null}
+      {document.vatEnabled
+        ? (document.taxBreakdown?.length
+            ? document.taxBreakdown.map((row) => ({
+                ...row,
+                label: /^\d+(\.\d+)?%$/.test(row.label) ? `${branding.taxLabel || "Tax"} ${row.label}` : row.label,
+              }))
+            : [{ key: "vat", label: `${branding.taxLabel || "Tax"} ${document.vatPercent}%`, taxCents: document.vatCents }]
+          ).map((row) => (
+            <div className="tot-row" key={row.key}>
+              <span>{row.label}</span>
+              <span className="mono">{formatAmount(row.taxCents, branding.locale)}</span>
+            </div>
+          ))
+        : null}
       <div className="tot-row grand">
-        <strong>Total Due ({branding.currency || "KES"})</strong>
-        <strong className="mono">{formatMoney(document.totalCents)}</strong>
+        <strong>Total Due ({branding.currency || "GBP"})</strong>
+        <strong className="mono">{formatAmount(document.totalCents, branding.locale)}</strong>
       </div>
     </div>
   );
@@ -233,7 +232,15 @@ function SignOffBlock({
 }
 
 function FooterStrip({ branding, centered = false }: { branding: Branding; centered?: boolean }) {
-  const details = [branding.address, branding.phone, branding.email, branding.website].filter(Boolean).join("  ·  ");
+  const details = [
+    branding.address,
+    branding.phone,
+    branding.email,
+    branding.website,
+    ...businessIdLines(branding.businessIds ?? []).map((item) => `${item.label} ${item.value}`),
+  ]
+    .filter(Boolean)
+    .join("  ·  ");
   return (
     <footer className={`doc-bottom${centered ? " centered" : ""}`}>
       <strong>{branding.companyName}</strong>
@@ -259,7 +266,7 @@ function DocumentBodyContent({
   hidePaymentInBody?: boolean;
   hideStampInSignOff?: boolean;
 }) {
-  const currency = branding.currency || "KES";
+  const currency = branding.currency || "GBP";
   const numbered = template === "B";
   const formalDouble = template === "E";
   const clientName = document.recipientName || document.client?.companyName || "Client";
@@ -275,7 +282,7 @@ function DocumentBodyContent({
           </div>
           <div style={{ textAlign: "right" }}>
             <div className="doc-kicker">Date</div>
-            <div className="mono">{formatDate(document.issueDate)}</div>
+            <div className="mono">{formatDate(document.issueDate, branding.locale, branding.timeZone)}</div>
           </div>
         </div>
         <div className="letter-recipient">
@@ -300,7 +307,7 @@ function DocumentBodyContent({
             <div className="doc-kicker">{isInvoice ? "Bill To" : "Prepared For"}</div>
             <strong className="party-name">{clientName}</strong>
             {clientAddress ? <div className="party-sub">{clientAddress}</div> : null}
-            {document.client?.kraPin ? <div className="party-sub mono">PIN: {document.client.kraPin}</div> : null}
+            {document.client?.kraPin ? <div className="party-sub mono">{document.client.kraPin}</div> : null}
           </div>
           <dl className="meta-kv-grid">
             <div>
@@ -309,11 +316,17 @@ function DocumentBodyContent({
             </div>
             <div>
               <dt>Issue Date</dt>
-              <dd className="mono">{formatDate(document.issueDate)}</dd>
+              <dd className="mono">{formatDate(document.issueDate, branding.locale, branding.timeZone)}</dd>
             </div>
+            {isInvoice && document.supplyDate ? (
+              <div>
+                <dt>Supply date</dt>
+                <dd className="mono">{formatDate(document.supplyDate, branding.locale, branding.timeZone)}</dd>
+              </div>
+            ) : null}
             <div>
               <dt>{isInvoice ? "Due Date" : "Valid Until"}</dt>
-              <dd className="mono">{formatDate(isInvoice ? document.dueDate : document.validityDate)}</dd>
+              <dd className="mono">{formatDate(isInvoice ? document.dueDate : document.validityDate, branding.locale, branding.timeZone)}</dd>
             </div>
             <div>
               <dt>Reference</dt>
@@ -380,7 +393,7 @@ function DocumentBodyContent({
             </div>
             <div>
               <dt>Issue Date</dt>
-              <dd className="mono">{formatDate(document.issueDate)}</dd>
+              <dd className="mono">{formatDate(document.issueDate, branding.locale, branding.timeZone)}</dd>
             </div>
             <div>
               <dt>Lead Tech</dt>
@@ -473,7 +486,7 @@ function DocumentBodyContent({
           </div>
           <div>
             <dt>Completion Date</dt>
-            <dd className="mono">{formatDate(document.issueDate)}</dd>
+            <dd className="mono">{formatDate(document.issueDate, branding.locale, branding.timeZone)}</dd>
           </div>
           <div>
             <dt>Lead Technician</dt>
@@ -501,8 +514,8 @@ export function DocumentPreview({ document, branding, job, technicians = [] }: P
 
   const palette = buildDocPalette(branding.primaryColor, branding.accentColor);
   const blankLetter = document.type === "letterhead" && document.letterheadMode === "blank";
-  const heading = docHeading(document);
-  const kicker = docKicker(document);
+  const heading = docHeading(document, branding);
+  const kicker = docKicker(document, branding);
 
   const vars: CSSProperties = {
     ["--doc-primary" as string]: palette.primary,
@@ -605,7 +618,7 @@ export function DocumentPreview({ document, branding, job, technicians = [] }: P
 
           {blankLetter ? (
             <div className="blank-sheet">
-              <div className="tpl-b-grid-mark mono">OFFICIAL STATIONERY · {branding.kraPin ? `PIN ${branding.kraPin}` : branding.companyName.toUpperCase()}</div>
+              <div className="tpl-b-grid-mark mono">OFFICIAL STATIONERY · {businessIdLines(branding.businessIds ?? [])[0]?.value || branding.companyName.toUpperCase()}</div>
             </div>
           ) : (
             <DocumentBodyContent
@@ -645,7 +658,7 @@ export function DocumentPreview({ document, branding, job, technicians = [] }: P
             <div className="tpl-c-title-left">
               <h1 className="tpl-c-title">{heading}</h1>
               <div className="tpl-c-sub mono">
-                {document.number} · {formatDate(document.issueDate)}
+                {document.number} · {formatDate(document.issueDate, branding.locale, branding.timeZone)}
               </div>
             </div>
           )}
@@ -715,7 +728,11 @@ export function DocumentPreview({ document, branding, job, technicians = [] }: P
                 {branding.phone ? <div className="mono">{branding.phone}</div> : null}
                 {branding.email ? <div>{branding.email}</div> : null}
                 {branding.website ? <div>{branding.website}</div> : null}
-                {branding.kraPin ? <div className="mono">KRA PIN {branding.kraPin}</div> : null}
+                {businessIdLines(branding.businessIds ?? []).map((item) => (
+                  <div className="mono" key={`${item.label}-${item.value}`}>
+                    {item.label} {item.value}
+                  </div>
+                ))}
               </div>
               {!blankLetter ? (
                 <div className="stamp-box tpl-d-stamp">
@@ -791,7 +808,7 @@ export function DocumentPreview({ document, branding, job, technicians = [] }: P
             </div>
             <div className="tpl-e-banner-ref mono">
               <div>NO. {document.number}</div>
-              <div>DATE {formatDate(document.issueDate)}</div>
+              <div>DATE {formatDate(document.issueDate, branding.locale, branding.timeZone)}</div>
             </div>
           </div>
           <DocumentBodyContent

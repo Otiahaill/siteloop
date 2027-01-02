@@ -6,6 +6,7 @@ import { useCache } from "../cache-context";
 import { PendingSyncTag, isPending } from "../components/SyncStatus";
 import { Modal, initials } from "../components/ui";
 import { ContactPickerButton } from "../components/ContactPickerButton";
+import { useOrgFormat } from "../lib/org-format";
 import { Link } from "react-router-dom";
 
 export function CrewPage() {
@@ -13,6 +14,7 @@ export function CrewPage() {
   const crew = cache.technicians ?? [];
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Technician | null>(null);
+  const { currency, locale, phone } = useOrgFormat();
 
   useEffect(() => {
     void revalidateTechnicians();
@@ -74,9 +76,9 @@ export function CrewPage() {
                 </div>
               </div>
             </div>
-            <p className="mono">{tech.phone}</p>
+            <p className="mono">{tech.phone ? phone(tech.phone) : ""}</p>
             <p>
-              Rate: <span className="mono">KES {tech.rateKes.toLocaleString()}</span> / {tech.rateUnit}
+              Rate: <span className="mono">{currency} {tech.rateKes.toLocaleString(locale)}</span> / {tech.rateUnit}
             </p>
             <p className="muted">{tech.notes}</p>
             <div className="toolbar">
@@ -139,7 +141,7 @@ export function CrewPage() {
                 <input name="phone" defaultValue={editing?.phone} />
               </label>
               <label className="field">
-                <span>Rate (KES)</span>
+                <span>Rate ({currency})</span>
                 <input name="rateKes" type="number" defaultValue={editing?.rateKes ?? 0} />
               </label>
               <label className="field">

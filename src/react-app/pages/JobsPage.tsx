@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { formatKes } from "../../shared/money";
 import type { Job, JobStatus } from "../../shared/types";
+import { useOrgFormat } from "../lib/org-format";
 import { JOB_STATUS_LABEL, JOB_STATUSES } from "../../shared/types";
 import { post } from "../api";
 import { useCache } from "../cache-context";
@@ -19,6 +19,7 @@ export function JobsPage() {
   const [params, setParams] = useSearchParams();
   const [open, setOpen] = useState(params.get("new") === "1");
   const navigate = useNavigate();
+  const { money } = useOrgFormat();
 
   useEffect(() => {
     void revalidateJobs({ status, q: query.trim() || undefined });
@@ -105,7 +106,7 @@ export function JobsPage() {
                   </div>
                   <div className="record-meta">
                     <span>{docs.length} {docs.length === 1 ? "doc" : "docs"}</span>
-                    <span className="mono">{billed ? formatKes(billed) : "—"}</span>
+                    <span className="mono">{billed ? money(billed) : "—"}</span>
                   </div>
                 </div>
               </div>

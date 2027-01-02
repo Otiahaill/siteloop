@@ -2,6 +2,7 @@
  * Phone contact picking: Android Chrome Contact Picker API, with a .vcf (vCard) fallback
  * for desktop browsers and iOS Safari.
  */
+import { phoneMatchKey } from "../../shared/phones";
 
 export interface PickedContact {
   name: string;
@@ -26,17 +27,15 @@ export function isContactPickerSupported() {
 }
 
 /** Trim and de-duplicate numbers, treating differently formatted versions of the same number as one. */
-export function dedupePhones(numbers: Array<string | null | undefined>): string[] {
+export function dedupePhones(numbers: Array<string | null | undefined>, country = "GB"): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const raw of numbers) {
     const value = String(raw ?? "").replace(/^tel:/i, "").replace(/\s+/g, " ").trim();
     if (!value) continue;
-    const key = value.replace(/\D/g, "").replace(/^0+/, "") || value.toLowerCase();
-    // Compare on the last 9 digits so +254 7xx and 07xx count as the same Kenyan number.
-    const short = key.length > 9 ? key.slice(-9) : key;
-    if (seen.has(short)) continue;
-    seen.add(short);
+    const key = phoneMatchKey(value, country);
+    if (seen.has(key)) continue;
+    seen.add(key);
     out.push(value);
   }
   return out;
@@ -69,7 +68,7 @@ function formatPickerAddress(value: unknown): string {
 }
 
 /** Opens the native contact picker. Returns null if cancelled or unsupported. */
-export async function pickPhoneContact(): Promise<PickedContact | null> {
+export async function pickPhoneContact(country = "GB"): Promise<PickedContact | null> {
   const manager = contactsManager();
   if (!manager) return null;
   let props = ["name", "tel", "email", "address"];
@@ -93,7 +92,7 @@ export async function pickPhoneContact(): Promise<PickedContact | null> {
   if (!c) return null;
   return {
     name: firstString(c.name),
-    phones: dedupePhones(allStrings(c.tel)),
+    phones: dedupePhones(allStrings(c.tel), country),
     email: firstString(c.email),
     address: formatPickerAddress(c.address),
   };
@@ -104,7 +103,7 @@ function unescapeVCard(value: string) {
 }
 
 /** Parses the first contact in a vCard (.vcf) file. */
-export function parseVCard(text: string): PickedContact | null {
+export function parseVCard(text: string, country = "GB"): PickedContact | null {
   const unfolded = text.replace(/\r\n/g, "\n").replace(/\n[ \t]/g, "");
   const lines = unfolded.split("\n");
   let fn = "";
@@ -158,5 +157,5 @@ export function parseVCard(text: string): PickedContact | null {
     }
   }
   if (!sawCard) return null;
-  return { name: fn || n, phones: dedupePhones(tels), email, address };
+  return { name: fn || n, phones: dedupePhones(tels, country), email, address };
 }

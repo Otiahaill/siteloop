@@ -54,12 +54,12 @@ async function pickContactOrCancel(): Promise<ContactPayload | null> {
   }
 }
 
-function toPicked(contact: ContactPayload): PickedContact {
+function toPicked(contact: ContactPayload, country = "GB"): PickedContact {
   const name =
     [first(contact.name?.display), first(contact.name?.given), first(contact.name?.middle), first(contact.name?.family)]
       .filter(Boolean)
       .join(" ") || "";
-  const phones = dedupePhones((contact.phones ?? []).map((phone) => phone.number));
+  const phones = dedupePhones((contact.phones ?? []).map((phone) => phone.number), country);
   const emails = (contact.emails ?? []).map((email) => first(email.address)).filter(Boolean);
   const address =
     (contact.postalAddresses ?? [])
@@ -72,7 +72,7 @@ function toPicked(contact: ContactPayload): PickedContact {
 }
 
 /** Native Android/iOS contact picker via the community plugin; web falls back to the browser picker. */
-export async function pickNativeContact(): Promise<NativePickOutcome> {
+export async function pickNativeContact(country = "GB"): Promise<NativePickOutcome> {
   if (!Capacitor.isNativePlatform()) return { status: "unsupported" };
   try {
     const permission = await Contacts.requestPermissions();
@@ -80,7 +80,7 @@ export async function pickNativeContact(): Promise<NativePickOutcome> {
     if (state === "denied") return { status: "denied" };
     const contact = await pickContactOrCancel();
     if (!contact) return { status: "cancelled" };
-    return { status: "picked", contact: toPicked(contact) };
+    return { status: "picked", contact: toPicked(contact, country) };
   } catch (error) {
     const message = String((error as { message?: string })?.message ?? "");
     if (/denied|permission/i.test(message)) return { status: "denied" };

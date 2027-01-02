@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
+import { normalizeBranding } from "../../shared/locale";
 import type { Branding } from "../../shared/types";
 import { patch, post } from "../api";
+import { IdentityPaymentFields } from "../components/IdentityPaymentFields";
 import { LetterheadPreview } from "../components/LetterheadPreview";
 import { AppBrandMark } from "../components/Marks";
 import { LogoColorSwatches } from "../components/LogoColorSwatches";
+import { RegionalSettingsFields } from "../components/RegionalSettingsFields";
 import { TemplatePicker } from "../components/TemplatePicker";
 import { apiUrl } from "../lib/api-base";
 import { extractLogoColors } from "../lib/logo-colors";
@@ -18,14 +21,12 @@ const STEPS = [
   { id: 3, label: "Quick start" },
 ] as const;
 
-const CURRENCIES = ["KES", "USD", "EUR", "GBP", "UGX", "TZS"];
-
 export function OnboardingPage() {
   const { branding, setBranding, refresh, setOnboardingCompleted, user } = useSession();
   const { resolved, toggle } = useTheme();
   const navigate = useNavigate();
   const [step, setStep] = useState(1);
-  const [draft, setDraft] = useState<Branding | null>(branding);
+  const [draft, setDraft] = useState<Branding | null>(branding ? normalizeBranding(branding) : null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [clientName, setClientName] = useState("");
@@ -34,7 +35,6 @@ export function OnboardingPage() {
   const [techName, setTechName] = useState("");
   const [techTrade, setTechTrade] = useState("Electrician");
   const [techPhone, setTechPhone] = useState("");
-  const [vatInput, setVatInput] = useState(String(branding?.vatPercent ?? 16));
   const [logoSwatches, setLogoSwatches] = useState<string[]>([]);
   const [colorNote, setColorNote] = useState("");
   const loadedOrg = useRef<string | null>(branding?.organizationId ?? null);
@@ -43,8 +43,7 @@ export function OnboardingPage() {
     if (!branding) return;
     if (loadedOrg.current !== branding.organizationId) {
       loadedOrg.current = branding.organizationId;
-      setDraft(branding);
-      setVatInput(String(branding.vatPercent));
+      setDraft(normalizeBranding(branding));
     }
   }, [branding]);
 
@@ -52,36 +51,35 @@ export function OnboardingPage() {
 
   if (!draft || !preview) return <div className="auth-screen muted">Loading workspace setup…</div>;
 
-  function parsedVat() {
-    if (vatInput.trim() === "") return 16;
-    const value = Number(vatInput);
-    return Number.isFinite(value) ? value : 16;
-  }
-
   async function saveBranding(next: Branding) {
-    const vatPercent = parsedVat();
     const updated = await patch<Branding>("/api/branding", {
       companyName: next.companyName,
       tagline: next.tagline,
       address: next.address,
       phone: next.phone,
       email: next.email,
-      kraPin: next.kraPin,
-      vatPercent,
+      vatPercent: next.vatPercent,
       currency: next.currency,
-      mpesaPaybill: next.mpesaPaybill,
-      mpesaTill: next.mpesaTill,
-      bankName: next.bankName,
-      bankAccount: next.bankAccount,
-      bankBranch: next.bankBranch,
+      country: next.country,
+      locale: next.locale,
+      timeZone: next.timeZone,
+      taxRegistered: next.taxRegistered,
+      taxPricing: next.taxPricing,
+      taxLabel: next.taxLabel,
+      taxRates: next.taxRates,
+      businessIds: next.businessIds,
+      paymentMethods: next.paymentMethods,
+      paymentTermsDays: next.paymentTermsDays,
+      paymentTerms: next.paymentTerms,
+      latePaymentWording: next.latePaymentWording,
       primaryColor: next.primaryColor,
       accentColor: next.accentColor,
       defaultTemplate: next.defaultTemplate,
     });
-    setBranding(updated);
-    setDraft(updated);
-    setVatInput(String(updated.vatPercent));
-    return updated;
+    const normalized = normalizeBranding(updated);
+    setBranding(normalized);
+    setDraft(normalized);
+    return normalized;
   }
 
   async function finish(startTour: boolean) {
@@ -138,8 +136,8 @@ export function OnboardingPage() {
       setError("Business name is required.");
       return;
     }
-    if (step === 2 && vatInput.trim() !== "" && !Number.isFinite(Number(vatInput))) {
-      setError("Enter a valid VAT percentage.");
+    if (step === 1 && !Number.isFinite(draft.vatPercent)) {
+      setError("Enter a valid tax percentage.");
       return;
     }
     setBusy(true);
@@ -266,6 +264,7 @@ export function OnboardingPage() {
                 <span>Accent colour</span>
                 <input type="color" value={draft.accentColor} onChange={(event) => setDraft({ ...draft, accentColor: event.target.value })} />
               </label>
+              <RegionalSettingsFields draft={draft} onChange={setDraft} />
             </div>
             {error ? <div className="badge badge-danger">{error}</div> : null}
             <div className="onboarding-actions">
@@ -287,51 +286,9 @@ export function OnboardingPage() {
         <form className="stack" onSubmit={(event) => void goNext(event)}>
           <div className="card stack">
             <h1 className="page-title">Billing & template</h1>
-            <p className="muted">Currency defaults to KES. KRA PIN, VAT and M-Pesa details stay optional until you invoice.</p>
+            <p className="muted">Add the business IDs and bank details you want printed on quotes and invoices. These stay optional until you invoice.</p>
             <div className="form-grid">
-              <label className="field">
-                <span>Currency</span>
-                <select value={draft.currency} onChange={(event) => setDraft({ ...draft, currency: event.target.value })}>
-                  {CURRENCIES.map((code) => (
-                    <option key={code} value={code}>
-                      {code}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                <span>Default VAT %</span>
-                <input
-                  inputMode="decimal"
-                  value={vatInput}
-                  onChange={(event) => setVatInput(event.target.value)}
-                  placeholder="16"
-                />
-              </label>
-              <label className="field">
-                <span>KRA PIN (optional)</span>
-                <input value={draft.kraPin} onChange={(event) => setDraft({ ...draft, kraPin: event.target.value })} />
-              </label>
-              <label className="field">
-                <span>M-Pesa Paybill</span>
-                <input value={draft.mpesaPaybill} onChange={(event) => setDraft({ ...draft, mpesaPaybill: event.target.value })} />
-              </label>
-              <label className="field">
-                <span>M-Pesa Till</span>
-                <input value={draft.mpesaTill} onChange={(event) => setDraft({ ...draft, mpesaTill: event.target.value })} />
-              </label>
-              <label className="field">
-                <span>Bank name</span>
-                <input value={draft.bankName} onChange={(event) => setDraft({ ...draft, bankName: event.target.value })} />
-              </label>
-              <label className="field">
-                <span>Bank account</span>
-                <input value={draft.bankAccount} onChange={(event) => setDraft({ ...draft, bankAccount: event.target.value })} />
-              </label>
-              <label className="field">
-                <span>Bank branch</span>
-                <input value={draft.bankBranch} onChange={(event) => setDraft({ ...draft, bankBranch: event.target.value })} />
-              </label>
+              <IdentityPaymentFields draft={draft} onChange={setDraft} />
             </div>
           </div>
           <div className="card stack">

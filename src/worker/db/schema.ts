@@ -149,6 +149,18 @@ export const branding = sqliteTable("branding", {
   accentColor: text("accent_color").notNull().default("#D97706"),
   defaultTemplate: text("default_template").notNull().default("A"),
   googleReviewUrl: text("google_review_url").notNull().default(""),
+  country: text("country").notNull().default("GB"),
+  locale: text("locale").notNull().default("en-GB"),
+  timeZone: text("time_zone").notNull().default("Europe/London"),
+  taxRegistered: integer("tax_registered", { mode: "boolean" }).notNull().default(false),
+  taxPricing: text("tax_pricing").notNull().default("exclusive"),
+  taxLabel: text("tax_label").notNull().default("VAT"),
+  taxRatesJson: text("tax_rates_json").notNull().default("[]"),
+  businessIdsJson: text("business_ids_json").notNull().default("[]"),
+  paymentMethodsJson: text("payment_methods_json").notNull().default("[]"),
+  paymentTermsDays: integer("payment_terms_days").notNull().default(30),
+  paymentTerms: text("payment_terms").notNull().default(""),
+  latePaymentWording: text("late_payment_wording").notNull().default(""),
 });
 
 export const clients = sqliteTable(
@@ -266,6 +278,9 @@ export const documents = sqliteTable(
     clientRepresentative: text("client_representative").notNull().default(""),
     lineItems: text("line_items").notNull().default("[]"),
     publicToken: text("public_token"),
+    supplyDate: text("supply_date"),
+    taxPricing: text("tax_pricing").notNull().default("exclusive"),
+    taxBreakdownJson: text("tax_breakdown_json").notNull().default("[]"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },

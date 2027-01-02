@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { amountInWords, computeTotals, todayIso } from "../../shared/money";
-import type { DocumentRecord, DocumentType, LineItem } from "../../shared/types";
+import type { DocumentRecord, DocumentType, LineItem, TaxRate } from "../../shared/types";
 import { DOCUMENT_TYPE_LABEL, DOCUMENT_TYPES } from "../../shared/types";
 import { patch, post } from "../api";
 import { useCache } from "../cache-context";
@@ -12,8 +12,18 @@ import { PdfToast } from "../components/PdfToast";
 import { publicUrl } from "../lib/api-base";
 import { useSession } from "../session";
 
-function emptyItem(): LineItem {
-  return { id: crypto.randomUUID(), description: "", qty: 1, unit: "pcs", rateCents: 0 };
+function emptyItem(rate?: TaxRate, fallbackPercent = 0, taxLabel = "Tax"): LineItem {
+  const percent = rate?.percent || fallbackPercent;
+  return {
+    id: crypto.randomUUID(),
+    description: "",
+    qty: 1,
+    unit: "pcs",
+    rateCents: 0,
+    taxPercent: percent,
+    taxKind: rate?.kind ?? (percent ? "standard" : "zero"),
+    taxLabel: rate?.label && rate.percent ? rate.label : `${taxLabel} ${percent}%`,
+  };
 }
 
 export function DocumentBuilderPage() {
@@ -78,20 +88,23 @@ export function DocumentBuilderPage() {
       jobId: job?.id ?? null,
       clientId: job?.clientId ?? null,
       title: DOCUMENT_TYPE_LABEL[type],
-      issueDate: todayIso(),
+      issueDate: todayIso(branding?.timeZone),
       dueDate: null,
       validityDate: null,
       invoiceKind: type === "invoice" ? "tax" : null,
       letterheadMode: "letter",
-      vatEnabled: type === "invoice" || type === "quotation",
-      vatPercent: branding?.vatPercent ?? 16,
+      vatEnabled: (type === "invoice" || type === "quotation") && Boolean(branding?.taxRegistered),
+      vatPercent: branding?.vatPercent ?? 20,
       discountCents: 0,
       subtotalCents: 0,
       vatCents: 0,
       totalCents: 0,
-      amountInWords: amountInWords(0),
+      amountInWords: amountInWords(0, branding?.currency ?? "GBP"),
+      supplyDate: type === "invoice" ? todayIso(branding?.timeZone) : null,
+      taxPricing: branding?.taxPricing ?? "exclusive",
+      taxBreakdown: [],
       notes: "",
-      terms: "",
+      terms: branding?.paymentTerms ?? "",
       body: "",
       recipientName: job?.client?.companyName ?? "",
       recipientAddress: job?.client?.address ?? "",
@@ -102,7 +115,7 @@ export function DocumentBuilderPage() {
       workCompleted: "",
       technicianLead: "",
       clientRepresentative: "",
-      lineItems: [emptyItem()],
+      lineItems: [emptyItem(branding?.taxRates?.[0], branding?.vatPercent ?? 0, branding?.taxLabel ?? "Tax")],
       createdAt: "",
       updatedAt: "",
     });
@@ -110,11 +123,11 @@ export function DocumentBuilderPage() {
 
   const live = useMemo(() => {
     if (!doc) return null;
-    const totals = computeTotals(doc.lineItems, doc.vatEnabled, doc.vatPercent, doc.discountCents);
+    const totals = computeTotals(doc.lineItems, doc.vatEnabled, doc.vatPercent, doc.discountCents, doc.taxPricing ?? branding?.taxPricing, branding?.taxLabel ?? "Tax");
     return {
       ...doc,
       ...totals,
-      amountInWords: amountInWords(totals.totalCents, branding?.currency ?? "KES"),
+      amountInWords: amountInWords(totals.totalCents, branding?.currency ?? "GBP"),
     };
   }, [doc, branding]);
 
@@ -144,6 +157,8 @@ export function DocumentBuilderPage() {
         vatEnabled: doc.vatEnabled,
         vatPercent: doc.vatPercent,
         discountCents: doc.discountCents,
+        supplyDate: doc.supplyDate,
+        taxPricing: doc.taxPricing,
         notes: doc.notes,
         terms: doc.terms,
         body: doc.body,
@@ -396,7 +411,7 @@ export function DocumentBuilderPage() {
             <label className="field">
               <span>Invoice kind</span>
               <select value={live.invoiceKind ?? "tax"} onChange={(event) => update({ invoiceKind: event.target.value as "tax" | "proforma" })}>
-                <option value="tax">Tax invoice</option>
+                <option value="tax">{branding.taxRegistered ? "Tax invoice" : "Invoice"}</option>
                 <option value="proforma">Proforma invoice</option>
               </select>
             </label>
@@ -406,6 +421,12 @@ export function DocumentBuilderPage() {
               <span>Issue date</span>
               <input type="date" value={live.issueDate} onChange={(event) => update({ issueDate: event.target.value })} />
             </label>
+            {live.type === "invoice" ? (
+              <label className="field">
+                <span>Supply date</span>
+                <input type="date" value={live.supplyDate ?? ""} onChange={(event) => update({ supplyDate: event.target.value || null })} />
+              </label>
+            ) : null}
             <label className="field">
               <span>{live.type === "quotation" ? "Validity date" : "Due date"}</span>
               <input
@@ -483,7 +504,7 @@ export function DocumentBuilderPage() {
             <div className="stack">
               <div className="spread">
                 <strong>Line items</strong>
-                <button className="btn" type="button" onClick={() => update({ lineItems: [...live.lineItems, emptyItem()] })}>
+                <button className="btn" type="button" onClick={() => update({ lineItems: [...live.lineItems, emptyItem(branding.taxRates?.[0], branding.vatPercent, branding.taxLabel)] })}>
                   Add line
                 </button>
               </div>
@@ -528,14 +549,40 @@ export function DocumentBuilderPage() {
                       update({ lineItems });
                     }}
                   />
+                  <select
+                    value={`${item.taxKind ?? "standard"}:${item.taxPercent ?? live.vatPercent}`}
+                    onChange={(event) => {
+                      const [kind, percent] = event.target.value.split(":");
+                      const rate = branding.taxRates.find((entry) => entry.kind === kind && String(entry.percent) === percent);
+                      const lineItems = live.lineItems.map((row, rowIndex) =>
+                        rowIndex === index
+                          ? { ...row, taxKind: (rate?.kind ?? kind) as LineItem["taxKind"], taxPercent: Number(percent), taxLabel: rate?.label }
+                          : row,
+                      );
+                      update({ lineItems });
+                    }}
+                  >
+                    {(branding.taxRates.length ? branding.taxRates : [{ id: "default", label: `${branding.taxLabel} ${live.vatPercent}%`, percent: live.vatPercent, kind: "standard" as const }]).map((rate) => (
+                      <option key={rate.id} value={`${rate.kind}:${rate.percent}`}>
+                        {rate.label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               ))}
               <label className="row">
                 <input type="checkbox" checked={live.vatEnabled} onChange={(event) => update({ vatEnabled: event.target.checked })} />
-                Apply VAT {live.vatPercent}%
+                Apply {branding.taxLabel || "tax"}
               </label>
               <label className="field">
-                <span>Discount (KES)</span>
+                <span>Tax pricing</span>
+                <select value={live.taxPricing ?? "exclusive"} onChange={(event) => update({ taxPricing: event.target.value === "inclusive" ? "inclusive" : "exclusive" })}>
+                  <option value="exclusive">Tax exclusive</option>
+                  <option value="inclusive">Tax inclusive</option>
+                </select>
+              </label>
+              <label className="field">
+                <span>Discount ({branding.currency})</span>
                 <input
                   type="number"
                   value={live.discountCents / 100}

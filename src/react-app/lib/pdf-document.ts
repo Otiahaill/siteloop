@@ -10,7 +10,8 @@
  * can no longer collide with the footer or run off the sheet.
  */
 import jsPDF, { type TextOptionsLight } from "jspdf";
-import { formatDate, formatMoney, lineAmountCents } from "../../shared/money";
+import { businessIdLines, invoiceHeading, invoiceKicker, paymentMethodLines } from "../../shared/locale";
+import { formatAmount, formatDate, lineAmountCents } from "../../shared/money";
 import { DOCUMENT_TYPE_LABEL } from "../../shared/types";
 import type { Branding, DocumentRecord, DocumentTemplate, Job, Technician } from "../../shared/types";
 import { apiUrl } from "./api-base";
@@ -181,7 +182,7 @@ function drawRunningHeader(ctx: Ctx): void {
   txt(pdf, ctx.branding.companyName, MARGIN, 8);
   pdf.setFont("helvetica", "normal");
   pdf.setFontSize(7.8);
-  txt(pdf, `${headingFor(ctx.doc)} · ${ctx.doc.number} · continued`, PAGE_W - MARGIN, 8, { align: "right" });
+  txt(pdf, `${headingFor(ctx.doc, ctx.branding)} · ${ctx.doc.number} · continued`, PAGE_W - MARGIN, 8, { align: "right" });
 }
 
 // ---------- flow blocks ----------
@@ -248,13 +249,14 @@ function metaBand(ctx: Ctx, leftKicker: string, rows: Array<[string, string]>): 
   const clientName = ctx.doc.recipientName || ctx.doc.client?.companyName || "Client";
   const address = ctx.doc.recipientAddress || ctx.doc.client?.address || "";
   const pin = ctx.doc.client?.kraPin || "";
+  const sellerIds: string[] = [];
 
   // --- measure both columns so the band never overlaps what follows ---
   setFont(pdf, 9.2, true);
   const nameLines = pdf.splitTextToSize(clientName, leftW) as string[];
   setFont(pdf, 8.4, false);
   const addressLines = address ? (pdf.splitTextToSize(address, leftW) as string[]) : [];
-  const leftH = 4.4 + nameLines.length * 4.4 + addressLines.length * 4.4 + (pin ? 4.4 : 0);
+  const leftH = 4.4 + nameLines.length * 4.4 + addressLines.length * 4.4 + (pin ? 4.4 : 0) + sellerIds.length * 4.4;
   const gridH = rows.length * 6.6 + 1;
   const bandH = Math.max(leftH, gridH) + 4;
 
@@ -277,7 +279,15 @@ function metaBand(ctx: Ctx, leftKicker: string, rows: Array<[string, string]>): 
   }
   if (pin) {
     setFont(pdf, 8.4, false, "#3a3f45");
-    txt(pdf, `PIN: ${pin}`, x, ly + 2.9);
+    txt(pdf, pin, x, ly + 2.9);
+    ly += 4.4;
+  }
+  if (sellerIds.length) {
+    setFont(pdf, 8.4, false, "#3a3f45");
+    for (const line of sellerIds) {
+      txt(pdf, line, x, ly + 2.9);
+      ly += 4.4;
+    }
   }
 
   let gy = top + 1;
@@ -396,8 +406,8 @@ function lineItemsTable(ctx: Ctx, numbered: boolean): void {
     const base = descIndex + 1;
     cell(base, String(item.qty));
     cell(base + 1, item.unit || "—");
-    cell(base + 2, formatMoney(item.rateCents));
-    cell(base + 3, formatMoney(lineAmountCents(item)));
+    cell(base + 2, formatAmount(item.rateCents, ctx.branding.locale));
+    cell(base + 3, formatAmount(lineAmountCents(item), ctx.branding.locale));
 
     pdf.setDrawColor(...rgb("#d8d2c6"));
     pdf.setLineWidth(0.2);
@@ -422,12 +432,20 @@ interface TotalRow {
 
 function totalsRows(ctx: Ctx): TotalRow[] {
   const doc = ctx.doc;
-  const rows: TotalRow[] = [{ label: "Subtotal", value: formatMoney(doc.subtotalCents) }];
-  if (doc.discountCents > 0) rows.push({ label: "Discount", value: `-${formatMoney(doc.discountCents)}` });
-  if (doc.vatEnabled) rows.push({ label: `VAT (${doc.vatPercent}%)`, value: formatMoney(doc.vatCents) });
+  const rows: TotalRow[] = [{ label: "Subtotal", value: formatAmount(doc.subtotalCents, ctx.branding.locale) }];
+  if (doc.discountCents > 0) rows.push({ label: "Discount", value: `-${formatAmount(doc.discountCents, ctx.branding.locale)}` });
+  if (doc.vatEnabled) {
+    const breakdown = doc.taxBreakdown?.length
+      ? doc.taxBreakdown
+      : [{ key: "vat", label: `${ctx.branding.taxLabel || "Tax"} ${doc.vatPercent}%`, taxCents: doc.vatCents }];
+    for (const row of breakdown) {
+      const label = /^\d+(\.\d+)?%$/.test(row.label) ? `${ctx.branding.taxLabel || "Tax"} ${row.label}` : row.label;
+      rows.push({ label, value: formatAmount(row.taxCents, ctx.branding.locale) });
+    }
+  }
   rows.push({
     label: `Total Due (${ctx.currency})`,
-    value: formatMoney(doc.totalCents),
+    value: formatAmount(doc.totalCents, ctx.branding.locale),
     bold: true,
     size: 11,
     color: ctx.palette.primary,
@@ -470,16 +488,15 @@ interface PaymentLine {
 }
 
 function paymentLines(branding: Branding): PaymentLine[] {
-  const lines: PaymentLine[] = [];
-  if (branding.mpesaPaybill) lines.push({ label: "M-Pesa Paybill", value: branding.mpesaPaybill });
-  if (branding.mpesaTill) lines.push({ label: "M-Pesa Till", value: branding.mpesaTill });
-  if (branding.bankName) {
-    lines.push({
-      label: branding.bankName,
-      value: `${branding.bankAccount}${branding.bankBranch ? ` · ${branding.bankBranch}` : ""}`,
-    });
-  }
-  return lines;
+  return (branding.paymentMethods ?? []).flatMap((method) => paymentMethodLines(method));
+}
+
+function brandIdLines(branding: Branding): string[] {
+  return businessIdLines(branding.businessIds ?? []).map((item) => `${item.label} ${item.value}`);
+}
+
+function docDate(ctx: Ctx, value: string | null | undefined): string {
+  return formatDate(value, ctx.branding.locale, ctx.branding.timeZone);
 }
 
 /** Payment details block, top-based. Returns the y below the block. */
@@ -696,10 +713,10 @@ function calloutBox(ctx: Ctx, title: string, text: string): void {
 
 // ---------- headings ----------
 
-function headingFor(doc: DocumentRecord): string {
+function headingFor(doc: DocumentRecord, branding: Branding): string {
   switch (doc.type) {
     case "invoice":
-      return doc.invoiceKind === "proforma" ? "PROFORMA INVOICE" : "TAX INVOICE";
+      return invoiceHeading(doc, branding);
     case "quotation":
       return "QUOTATION";
     case "letterhead":
@@ -711,10 +728,10 @@ function headingFor(doc: DocumentRecord): string {
   }
 }
 
-function kickerFor(doc: DocumentRecord): string {
+function kickerFor(doc: DocumentRecord, branding: Branding): string {
   switch (doc.type) {
     case "invoice":
-      return doc.invoiceKind === "proforma" ? "COMMERCIAL PROFORMA" : "TAX BILLING STATEMENT";
+      return invoiceKicker(doc, branding).toUpperCase();
     case "quotation":
       return "COMMERCIAL ESTIMATE";
     case "letterhead":
@@ -748,15 +765,15 @@ function drawHeaderA(ctx: Ctx, blankLetter: boolean): void {
     pdf.setFontSize(8);
     pdf.setFont("helvetica", "bold");
     pdf.setTextColor(...rgb("#ffffff"));
-    txt(pdf, kickerFor(ctx.doc), MARGIN, 24.6);
+    txt(pdf, kickerFor(ctx.doc, ctx.branding), MARGIN, 24.6);
     pdf.setFontSize(18);
-    txt(pdf, headingFor(ctx.doc), MARGIN, 32.4);
+    txt(pdf, headingFor(ctx.doc, ctx.branding), MARGIN, 32.4);
     pdf.setFontSize(8.5);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#e8e4dc"));
     txt(pdf, ctx.doc.number, PAGE_W - MARGIN, 14, { align: "right" });
     pdf.setFontSize(7.5);
-    txt(pdf, formatDate(ctx.doc.issueDate), PAGE_W - MARGIN, 19, { align: "right" });
+    txt(pdf, docDate(ctx, ctx.doc.issueDate), PAGE_W - MARGIN, 19, { align: "right" });
   } else {
     pdf.setFontSize(8);
     pdf.setFont("helvetica", "bold");
@@ -766,7 +783,7 @@ function drawHeaderA(ctx: Ctx, blankLetter: boolean): void {
     pdf.setFont("helvetica", "normal");
     txt(
       pdf,
-      [ctx.branding.address, ctx.branding.phone, ctx.branding.email, ctx.branding.website, ctx.branding.kraPin ? `KRA PIN ${ctx.branding.kraPin}` : ""]
+      [ctx.branding.address, ctx.branding.phone, ctx.branding.email, ctx.branding.website, ...brandIdLines(ctx.branding)]
         .filter(Boolean)
         .join("  ·  "),
       MARGIN,
@@ -808,11 +825,11 @@ function drawHeaderB(ctx: Ctx, blankLetter: boolean): void {
     pdf.setFontSize(15);
     pdf.setFont("helvetica", "bold");
     pdf.setTextColor(...rgb("#22262b"));
-    txt(pdf, headingFor(ctx.doc), x, 59);
+    txt(pdf, headingFor(ctx.doc, ctx.branding), x, 59);
     pdf.setFontSize(8);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#5b626b"));
-    txt(pdf, formatDate(ctx.doc.issueDate), x, 64);
+    txt(pdf, docDate(ctx, ctx.doc.issueDate), x, 64);
   } else {
     pdf.setFontSize(8.5);
     pdf.setFont("helvetica", "bold");
@@ -833,11 +850,11 @@ function drawHeaderC(ctx: Ctx, blankLetter: boolean): void {
     pdf.setFontSize(17);
     pdf.setFont("helvetica", "bold");
     pdf.setTextColor(...rgb("#22262b"));
-    txt(pdf, headingFor(ctx.doc), x, 20);
+    txt(pdf, headingFor(ctx.doc, ctx.branding), x, 20);
     pdf.setFontSize(8);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#5b626b"));
-    txt(pdf, `${ctx.doc.number} · ${formatDate(ctx.doc.issueDate)}`, x, 25);
+    txt(pdf, `${ctx.doc.number} · ${docDate(ctx, ctx.doc.issueDate)}`, x, 25);
   }
   const rx = PAGE_W - MARGIN - 60;
   pdf.setFontSize(9.5);
@@ -906,7 +923,7 @@ function drawHeaderD(ctx: Ctx, blankLetter: boolean): void {
     ctx.branding.phone,
     ctx.branding.email,
     ctx.branding.website,
-    ctx.branding.kraPin ? `KRA PIN ${ctx.branding.kraPin}` : "",
+    ...brandIdLines(ctx.branding),
   ].filter(Boolean);
   lines.forEach((line, i) => {
     setFont(pdf, 7.8, false, "#3a3f45");
@@ -927,11 +944,11 @@ function drawHeaderD(ctx: Ctx, blankLetter: boolean): void {
     pdf.setFontSize(7.5);
     pdf.setFont("helvetica", "bold");
     pdf.setTextColor(...rgb(palette.primary));
-    txt(pdf, kickerFor(ctx.doc), mx, 9.5);
+    txt(pdf, kickerFor(ctx.doc, ctx.branding), mx, 9.5);
     pdf.setFontSize(15);
     pdf.setFont("helvetica", "bold");
     pdf.setTextColor(...rgb("#22262b"));
-    txt(pdf, headingFor(ctx.doc), mx, 16.5);
+    txt(pdf, headingFor(ctx.doc, ctx.branding), mx, 16.5);
     pdf.setFontSize(8.5);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#5b626b"));
@@ -977,13 +994,13 @@ function drawHeaderE(ctx: Ctx, blankLetter: boolean): void {
     pdf.setFontSize(8);
     pdf.setFont("helvetica", "bold");
     pdf.setTextColor(...rgb("#ffffff"));
-    txt(pdf, kickerFor(ctx.doc), MARGIN + 4, 64);
+    txt(pdf, kickerFor(ctx.doc, ctx.branding), MARGIN + 4, 64);
     pdf.setFontSize(13);
-    txt(pdf, headingFor(ctx.doc), MARGIN + 4, 72);
+    txt(pdf, headingFor(ctx.doc, ctx.branding), MARGIN + 4, 72);
     pdf.setFontSize(8);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#ffffff"));
-    txt(pdf, `NO. ${ctx.doc.number}   DATE ${formatDate(ctx.doc.issueDate)}`, PAGE_W - MARGIN - 4, 64, { align: "right" });
+    txt(pdf, `NO. ${ctx.doc.number}   DATE ${docDate(ctx, ctx.doc.issueDate)}`, PAGE_W - MARGIN - 4, 64, { align: "right" });
     pdf.setFontSize(9);
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...rgb("#22262b"));
@@ -1015,8 +1032,9 @@ function drawInvoiceBody(ctx: Ctx, numbered: boolean, formalDouble: boolean, hid
   const doc = ctx.doc;
   metaBand(ctx, doc.type === "invoice" ? "Bill To" : "Prepared For", [
     [doc.type === "invoice" ? "Invoice No." : "Quote No.", doc.number],
-    ["Issue Date", formatDate(doc.issueDate)],
-    [doc.type === "invoice" ? "Due Date" : "Valid Until", formatDate(doc.type === "invoice" ? doc.dueDate : doc.validityDate)],
+    ["Issue Date", docDate(ctx, doc.issueDate)],
+    ...(doc.type === "invoice" && doc.supplyDate ? [["Supply date", docDate(ctx, doc.supplyDate)] as [string, string]] : []),
+    [doc.type === "invoice" ? "Due Date" : "Valid Until", docDate(ctx, doc.type === "invoice" ? doc.dueDate : doc.validityDate)],
     ["Reference", doc.reference || ctx.job?.code || "—"],
   ]);
   if (doc.title) paragraph(ctx, doc.title, { size: 11, bold: true, leading: 5.2, after: 1.5 });
@@ -1033,7 +1051,7 @@ function drawJobCardBody(ctx: Ctx, numbered: boolean): void {
   metaBand(ctx, "Client & Site", [
     ["Work Order", doc.number],
     ["Job Ref", doc.reference || ctx.job?.code || "—"],
-    ["Issue Date", formatDate(doc.issueDate)],
+    ["Issue Date", docDate(ctx, doc.issueDate)],
     ["Lead Tech", doc.technicianLead || ctx.technicians[0]?.name || "—"],
   ]);
   if (doc.title) paragraph(ctx, doc.title, { size: 11, bold: true, leading: 5.2, after: 1.5 });
@@ -1059,7 +1077,7 @@ function drawCertificateBody(ctx: Ctx): void {
   metaBand(ctx, "Client & Site Location", [
     ["Certificate No.", doc.number],
     ["Job Ref", doc.reference || ctx.job?.code || "—"],
-    ["Completion Date", formatDate(doc.issueDate)],
+    ["Completion Date", docDate(ctx, doc.issueDate)],
     ["Lead Technician", doc.technicianLead || "—"],
   ]);
   ctx.y += 2;
@@ -1084,14 +1102,11 @@ function footer(ctx: Ctx, page: number, total: number): void {
   setFont(pdf, 7.6, true, "#22262b");
   txt(pdf, fitText(pdf, ctx.branding.companyName, w - labelW - 4), x, y);
 
-  const parts = [ctx.branding.address, ctx.branding.phone, ctx.branding.email, ctx.branding.website].filter(Boolean);
+  const contact = [ctx.branding.address, ctx.branding.phone, ctx.branding.email, ctx.branding.website].filter(Boolean).join("  ·  ");
+  const ids = brandIdLines(ctx.branding).join("  ·  ");
   setFont(pdf, 7.6, false, "#5b626b");
-  let details = parts.join("  ·  ");
-  while (parts.length > 1 && pdf.getTextWidth(details) > w) {
-    parts.pop();
-    details = parts.join("  ·  ");
-  }
-  txt(pdf, fitText(pdf, details, w), x, y + 3.6);
+  txt(pdf, fitText(pdf, contact, w), x, y + 3.6);
+  if (ids) txt(pdf, fitText(pdf, ids, w), x, y + 7.2);
 }
 
 function stampFooters(ctx: Ctx): void {
@@ -1125,7 +1140,7 @@ export async function buildDocumentPdfBlob(input: DocumentPdfInput): Promise<Blo
     job,
     technicians,
     palette,
-    currency: branding.currency || "KES",
+    currency: branding.currency || "GBP",
     images,
     tpl,
     frame,
