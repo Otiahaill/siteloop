@@ -82,7 +82,7 @@ export function ClientReportPage() {
   return (
     <div className="client-report">
       <header className="client-bar">
-        <b>{report.business}</b>
+        <b>{report.business.split(" ")[0]}</b>
         <span>
           {report.logoUrl ? <img src={apiUrl(report.logoUrl)} alt="" width={28} height={28} /> : null}
           SiteLoop
@@ -161,11 +161,19 @@ export function ClientReportPage() {
           </button>
           {note ? <p role="status">{note}</p> : null}
           <div className="two">
-            <a className="btn-plain contact wa" href={`https://wa.me/${wa}?text=${smsBody}`} target="_blank" rel="noreferrer">
-              WhatsApp {report.business}
+            <a className="btn-plain contact wa" href={`https://wa.me/${wa}?text=${smsBody}`} target="_blank" rel="noreferrer" aria-label={`WhatsApp ${report.business}`}>
+              <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#fff" strokeWidth="2">
+                <path d="M3 21l1.7-4.9A9 9 0 1 1 8 19.4z" />
+                <path fill="#fff" stroke="none" d="M8.5 7.5h1.8l.9 2.3-1 1.1c.8 1.5 1.9 2.6 3.5 3.4l1-1.1 2.2 1v1.4c-.5 1-1.5 1.4-2.6 1.2-3.4-.7-5.9-3.3-6.5-6.5-.1-1.2.1-2.1.7-2.8z" />
+              </svg>
+              WhatsApp {report.business.split(" ")[0]}
             </a>
-            <a className="btn-plain contact" href={`sms:${report.phone}?body=${smsBody}`}>
-              SMS {report.business}
+            <a className="btn-plain contact" href={`sms:${report.phone}?body=${smsBody}`} aria-label={`SMS ${report.business}`}>
+              <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
+                <path d="M3 4h18v13H8l-5 4z" />
+                <path d="M8 10.5h.01M12 10.5h.01M16 10.5h.01" strokeLinecap="round" strokeWidth="3" />
+              </svg>
+              SMS {report.business.split(" ")[0]}
             </a>
           </div>
         </section>

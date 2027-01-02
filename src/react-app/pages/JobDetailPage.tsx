@@ -86,7 +86,7 @@ export function JobDetailPage() {
       <div className="job-tabs" role="tablist" aria-label="Job sections">
         {([
           ["job", "Job"],
-          ["proof", "Proof"],
+          ["proof", "Evidence"],
           ["billing", "Billing"],
         ] as const).map(([id, label]) => (
           <button key={id} className={tab === id ? "on" : ""} type="button" onClick={() => setTab(id)}>

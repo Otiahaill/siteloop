@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { post } from "../api";
-import { AppBrandMark } from "../components/Marks";
+import { HemprodMark } from "../components/Marks";
 import { useSession } from "../session";
 import { useTheme } from "../theme";
 
@@ -56,7 +56,7 @@ export function AuthPage() {
       <div className="card auth-card">
         <div className="spread">
           <div className="brand-lockup" style={{ padding: 0, color: "var(--ink)" }}>
-            <AppBrandMark size={40} surface="auto" />
+            <HemprodMark size={40} />
             <div>
               <strong>SITELOOP</strong>
               <span>FIELD SERVICE WORKSPACE</span>
@@ -69,7 +69,7 @@ export function AuthPage() {
         <h1>{mode === "signin" ? "Sign in" : "Create workspace"}</h1>
         <p className="muted">
           {mode === "signin"
-            ? "Owners, managers and technicians sign in here. Technicians land in the field workspace."
+            ? "Open your contractor workspace, jobs and branded documents."
             : "Sign up is free. No card is required. You become the owner of a new workspace."}
         </p>
         {mode === "signin" ? (

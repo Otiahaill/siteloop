@@ -2,10 +2,29 @@ import { useEffect, useMemo, useState } from "react";
 import type { Job, JobTask, Technician } from "../../shared/types";
 import { get, patch, post } from "../api";
 import { initials } from "../components/ui";
+import { HemprodMark } from "../components/Marks";
 import { apiUrl } from "../lib/api-base";
 import { useSession } from "../session";
 
-type View = "home" | "job" | "updates" | "profile";
+function jobStatusLabel(job: Job) {
+  if (job.proof?.status === "submitted") return "Awaiting approval";
+  if (job.proof?.status === "approved" || job.status === "completed" || job.status === "paid") return "Completed";
+  if (job.status === "in_progress") return "In progress";
+  return "Assigned";
+}
+
+function jobChipClass(job: Job) {
+  const label = jobStatusLabel(job);
+  if (label === "Assigned") return "chip chip-steel";
+  if (label === "Completed") return "chip";
+  return "chip chip-live";
+}
+
+function missingPhotos(job: Job) {
+  return (job.tasks ?? []).reduce((count, task) => count + (task.beforeUrl ? 0 : 1) + (task.afterUrl ? 0 : 1), 0);
+}
+
+type View = "home" | "jobs" | "job" | "updates" | "profile";
 
 async function uploadPhoto(jobId: string, taskId: string, slot: "before" | "after", file: File) {
   const form = new FormData();
@@ -26,6 +45,8 @@ export function TechnicianApp() {
   const [tech, setTech] = useState<Technician | null>(null);
   const [error, setError] = useState("");
   const [newTask, setNewTask] = useState("");
+  const [phoneDraft, setPhoneDraft] = useState("");
+  const [notice, setNotice] = useState("");
   const today = useMemo(
     () => new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }).toUpperCase(),
     [],
@@ -54,7 +75,10 @@ export function TechnicianApp() {
       <header className="tech-top">
         <div className="spread">
           <div className="brand">
-            SITELOOP <span>FIELD</span>
+            <HemprodMark size={28} />
+            <span className="brand-name">
+              SITELOOP <span>FIELD</span>
+            </span>
           </div>
           <div className="avatar">{initials(user?.name || "SL")}</div>
         </div>
@@ -84,21 +108,64 @@ export function TechnicianApp() {
             <article className={`tech-job${item.status === "in_progress" ? " active" : ""}`} key={item.id}>
               <div className="spread">
                 <strong>{item.title}</strong>
-                <span className="chip">{item.proof?.status === "submitted" ? "Awaiting approval" : item.status.replace("_", " ")}</span>
+                <span className={jobChipClass(item)}>{jobStatusLabel(item)}</span>
               </div>
               <p>
                 {item.code} · {item.client?.companyName || "No client"}
               </p>
-              <p>{item.siteAddress}</p>
-              <div className="spread">
+              <p>📍 {item.siteAddress || "Site TBC"}</p>
+              <div className="jobfoot">
                 <small>
+                  {item.status === "in_progress" ? "Due today · " : ""}
                   {item.tasks?.length ?? 0} task{(item.tasks?.length ?? 0) === 1 ? "" : "s"}
+                  {missingPhotos(item) ? ` · ${missingPhotos(item)} photos required` : ""}
                 </small>
-                <button className="btn btn-primary" type="button" onClick={() => void openJob(item.id)}>
-                  Open job →
+                <button className={item.status === "in_progress" ? "btn btn-primary" : "btn"} type="button" onClick={() => void openJob(item.id)}>
+                  {item.status === "in_progress" ? "Open job →" : "View details"}
                 </button>
               </div>
             </article>
+          ))}
+          <div className="spread">
+            <h2>QUICK ACTIONS</h2>
+          </div>
+          <div className="quick-actions">
+            <button
+              className="photo-btn"
+              type="button"
+              onClick={() => {
+                const next = jobs.find((item) => item.status === "in_progress") ?? jobs[0];
+                if (next) void openJob(next.id);
+              }}
+            >
+              <span aria-hidden="true">＋</span>
+              <b>Add job evidence</b>
+              <small>Photos and notes</small>
+            </button>
+            <button className="photo-btn" type="button" onClick={() => setNotice("Your supervisor has been notified.")}>
+              <span aria-hidden="true">⚑</span>
+              <b>Report an issue</b>
+              <small>Blocked or unsafe work</small>
+            </button>
+          </div>
+          {notice ? <p className="muted">{notice}</p> : null}
+        </main>
+      ) : null}
+
+      {view === "jobs" ? (
+        <main className="tech-content">
+          <h2>MY JOBS</h2>
+          {jobs.map((item) => (
+            <button key={item.id} className={`tech-job${item.status === "in_progress" ? " active" : ""}`} type="button" onClick={() => void openJob(item.id)}>
+              <div className="spread">
+                <strong>{item.title}</strong>
+                <span className={jobChipClass(item)}>{jobStatusLabel(item)}</span>
+              </div>
+              <p>
+                {item.code} · {item.client?.companyName}
+              </p>
+              <p>📍 {item.siteAddress || "Site TBC"}</p>
+            </button>
           ))}
         </main>
       ) : null}
@@ -228,13 +295,34 @@ export function TechnicianApp() {
 
       {view === "profile" ? (
         <main className="tech-content">
-          <section className="card">
+          <section className="card stack">
             <div className="avatar">{initials(user?.name || "SL")}</div>
             <h2>{user?.name}</h2>
             <p className="muted">
               {tech?.trade || "Technician"} · {branding?.companyName}
             </p>
             <p>Phone: {tech?.phone || user?.phone}</p>
+            <p>Availability: {tech?.availability === "on_site" ? "On duty" : tech?.availability === "off_duty" ? "Off duty" : "Available"}</p>
+            <label className="field">
+              <span>Change phone number</span>
+              <input value={phoneDraft} onChange={(event) => setPhoneDraft(event.target.value)} />
+            </label>
+            <button
+              className="btn"
+              type="button"
+              onClick={() => {
+                void patch<{ technician: Technician | null }>("/api/field/me", { phone: phoneDraft })
+                  .then((result) => {
+                    setTech(result.technician);
+                    setPhoneDraft("");
+                    setNotice("Number saved.");
+                  })
+                  .catch((err) => setError(err instanceof Error ? err.message : "Could not save the number."));
+              }}
+            >
+              Save number
+            </button>
+            {notice ? <p className="muted">{notice}</p> : null}
             <button className="btn" type="button" onClick={() => void signOut()}>
               Sign out
             </button>
@@ -244,15 +332,19 @@ export function TechnicianApp() {
 
       <nav className="tech-bottom">
         <button className={view === "home" ? "active" : ""} type="button" onClick={() => setView("home")}>
+          <span aria-hidden="true">⌂</span>
           Today
         </button>
-        <button className={view === "job" ? "active" : ""} type="button" onClick={() => (job ? setView("job") : setView("home"))}>
+        <button className={view === "jobs" || view === "job" ? "active" : ""} type="button" onClick={() => setView("jobs")}>
+          <span aria-hidden="true">▤</span>
           My jobs
         </button>
         <button className={view === "updates" ? "active" : ""} type="button" onClick={() => setView("updates")}>
+          <span aria-hidden="true">◉</span>
           Updates
         </button>
         <button className={view === "profile" ? "active" : ""} type="button" onClick={() => setView("profile")}>
+          <span aria-hidden="true">●</span>
           Profile
         </button>
       </nav>
