@@ -237,15 +237,6 @@ function logoResponse(row: BrandingRow | undefined, object: R2ObjectBody | null)
   return new Response(object.body, { headers });
 }
 
-async function sessionBranding(env: AuthEnv, request: Request) {
-  const session = await readAppSession(env, request);
-  if (!session) return null;
-  const db = dbOf(env);
-  const org = await db.select().from(organizations).where(eq(organizations.id, session.organizationId)).get();
-  const brand = await db.select().from(branding).where(eq(branding.organizationId, session.organizationId)).get();
-  return { session, org, brand };
-}
-
 const DEFAULT_MANIFEST = {
   id: "/",
   name: "Site Loop",
@@ -266,39 +257,12 @@ const DEFAULT_MANIFEST = {
   ],
 };
 
-// Dynamic web app manifest: a signed-in business with an uploaded logo gets its own name + logo as the install icon.
-app.get("/manifest.webmanifest", async (c) => {
-  let manifest: Record<string, unknown> = DEFAULT_MANIFEST;
-  try {
-    const found = await sessionBranding(c.env, c.req.raw);
-    const brand = found?.brand;
-    const hasLogo = Boolean(brand && (brand.logoKey || brand.logoDataUrl));
-    if (found && brand && hasLogo) {
-      const name = (brand.companyName || found.org?.name || "Site Loop").trim() || "Site Loop";
-      const shortName = name.length > 12 ? name.split(/\s+/)[0].slice(0, 12) : name;
-      const version = encodeURIComponent(brand.logoKey || "inline");
-      manifest = {
-        ...DEFAULT_MANIFEST,
-        id: `/?org=${encodeURIComponent(found.session.organizationId)}`,
-        name,
-        short_name: shortName,
-        icons: [
-          { src: `/api/organization/logo?v=${version}`, sizes: "any", type: "image/png", purpose: "any" },
-          { src: `/api/organization/logo?v=${version}`, sizes: "192x192", type: "image/png", purpose: "any" },
-          { src: `/api/organization/logo?v=${version}`, sizes: "512x512", type: "image/png", purpose: "any" },
-          { src: "/brand/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
-          { src: "/brand/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
-        ],
-      };
-    }
-  } catch (error) {
-    console.error(JSON.stringify({ message: "manifest lookup failed", error: String(error) }));
-  }
-  return new Response(JSON.stringify(manifest, null, 2), {
+// The installed app always uses the Site Loop name and logo.
+app.get("/manifest.webmanifest", () => {
+  return new Response(JSON.stringify(DEFAULT_MANIFEST, null, 2), {
     headers: {
       "Content-Type": "application/manifest+json",
-      "Cache-Control": "no-cache, private",
-      Vary: "Cookie",
+      "Cache-Control": "no-cache",
     },
   });
 });

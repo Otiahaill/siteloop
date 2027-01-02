@@ -59,10 +59,10 @@ export function Shell() {
     <div className={`app-shell${menuOpen ? " menu-open" : ""}`}>
       <aside className="sidebar">
         <div className="brand-lockup">
-          <AppBrandMark logoUrl={branding?.logoUrl} size={36} surface="dark" />
+          <AppBrandMark size={36} surface="dark" />
           <div>
-            <strong>{(branding?.companyName || "SITELOOP").split(" ")[0].toUpperCase()}</strong>
-            <span>WORKSPACE</span>
+            <strong>Site Loop</strong>
+            <span>{branding?.companyName || "Workspace"}</span>
           </div>
         </div>
         <nav className="nav-list">
@@ -126,10 +126,10 @@ export function Shell() {
             ☰
           </button>
           <div className="brand-lockup">
-            <AppBrandMark logoUrl={branding?.logoUrl} size={34} surface="dark" />
+            <AppBrandMark size={34} surface="dark" />
             <div>
-              <strong>{(branding?.companyName || "SITELOOP").split(" ")[0].toUpperCase()}</strong>
-              <span>WORKSPACE</span>
+              <strong>Site Loop</strong>
+              <span>{branding?.companyName || "Workspace"}</span>
             </div>
           </div>
           <button className="btn" type="button" onClick={toggle}>

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { Job, JobTask, Technician } from "../../shared/types";
 import { get, patch, post } from "../api";
 import { initials } from "../components/ui";
-import { HemprodMark } from "../components/Marks";
+import { SiteLoopMark } from "../components/Marks";
 import { apiUrl } from "../lib/api-base";
 import { useSession } from "../session";
 
@@ -75,10 +75,8 @@ export function TechnicianApp() {
       <header className="tech-top">
         <div className="spread">
           <div className="brand">
-            <HemprodMark size={28} />
-            <span className="brand-name">
-              SITELOOP <span>FIELD</span>
-            </span>
+            <SiteLoopMark size={28} surface="dark" />
+            <span className="brand-name">Site Loop</span>
           </div>
           <div className="avatar">{initials(user?.name || "SL")}</div>
         </div>
