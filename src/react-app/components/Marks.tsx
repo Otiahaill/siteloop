@@ -38,31 +38,13 @@ export function BrandLogo({
   return <SiteLoopMark size={size} surface="light" />;
 }
 
-/**
- * In-app brand mark (sidebar, mobile header, auth, onboarding).
- * An uploaded business logo becomes the app logo; otherwise the new pentagon SL mark.
- */
+/** In-app chrome always uses the Site Loop mark, never the customer business logo. */
 export function AppBrandMark({
-  logoUrl,
   size = 34,
   surface = "dark",
 }: {
-  logoUrl?: string | null;
   size?: number;
   surface?: "auto" | "dark" | "light";
 }) {
-  if (logoUrl) {
-    return (
-      <img
-        className="brand-logo-img"
-        src={apiUrl(logoUrl)}
-        width={size}
-        height={size}
-        alt=""
-        draggable={false}
-        style={{ width: size, height: size }}
-      />
-    );
-  }
   return <SiteLoopMark size={size} surface={surface} />;
 }

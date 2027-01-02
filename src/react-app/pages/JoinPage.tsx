@@ -55,7 +55,7 @@ export function JoinPage() {
         <div className="brand-lockup" style={{ padding: 0, color: "var(--ink)" }}>
           <AppBrandMark size={40} surface="auto" />
           <div>
-            <strong>SITELOOP</strong>
+            <strong>Site Loop</strong>
             <span>TEAM INVITE</span>
           </div>
         </div>

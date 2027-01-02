@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { get, post } from "../api";
 import { apiUrl } from "../lib/api-base";
-import { HemprodMark } from "../components/Marks";
+import { SiteLoopMark } from "../components/Marks";
 import { useSession } from "../session";
 import { useTheme } from "../theme";
 
@@ -64,10 +64,10 @@ export function AuthPage() {
       <div className="card auth-card">
         <div className="spread">
           <div className="brand-lockup" style={{ padding: 0, color: "var(--ink)" }}>
-            <HemprodMark size={40} />
+            <SiteLoopMark size={40} surface="auto" />
             <div>
-              <strong>SITELOOP</strong>
-              <span>FIELD SERVICE WORKSPACE</span>
+              <strong>Site Loop</strong>
+              <span>Field service workspace</span>
             </div>
           </div>
           <button className="btn" type="button" onClick={toggle}>

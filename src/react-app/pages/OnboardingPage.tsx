@@ -191,10 +191,10 @@ export function OnboardingPage() {
       <div className="onboarding-inner">
       <header className="onboarding-top">
         <div className="brand-lockup" style={{ padding: 0, color: "var(--ink)" }}>
-          <AppBrandMark logoUrl={branding?.logoUrl} size={40} surface="auto" />
+          <AppBrandMark size={40} surface="auto" />
           <div>
-            <strong>SITELOOP</strong>
-            <span>WORKSPACE SETUP</span>
+            <strong>Site Loop</strong>
+            <span>Workspace setup</span>
           </div>
         </div>
         <div className="row">
