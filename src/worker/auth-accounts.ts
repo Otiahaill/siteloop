@@ -5,29 +5,33 @@ import { accounts, users } from "./db/schema";
 
 type Db = DrizzleD1Database<Record<string, never>>;
 
+export async function ensureCredentialAccountForUser(db: Db, user: typeof users.$inferSelect) {
+  const now = new Date().toISOString();
+  if (!user.updatedAt) {
+    await db.update(users).set({ updatedAt: user.createdAt || now, emailVerified: true }).where(eq(users.id, user.id));
+  }
+  const existing = await db
+    .select()
+    .from(accounts)
+    .where(and(eq(accounts.userId, user.id), eq(accounts.providerId, "credential")))
+    .get();
+  if (existing || !user.passwordHash) return;
+  await db.insert(accounts).values({
+    id: `acc_${user.id}`,
+    accountId: user.id,
+    providerId: "credential",
+    userId: user.id,
+    password: user.passwordHash,
+    createdAt: user.createdAt || now,
+    updatedAt: now,
+  });
+}
+
+/** One-shot backfill. Do not call this from /api/health or every sign-in: it scans every user. */
 export async function ensureCredentialAccounts(db: Db) {
   const rows = await db.select().from(users);
-  const now = new Date().toISOString();
   for (const user of rows) {
-    if (!user.updatedAt) {
-      await db.update(users).set({ updatedAt: user.createdAt || now, emailVerified: true }).where(eq(users.id, user.id));
-    }
-    const existing = await db
-      .select()
-      .from(accounts)
-      .where(and(eq(accounts.userId, user.id), eq(accounts.providerId, "credential")))
-      .get();
-    if (existing) continue;
-    if (!user.passwordHash) continue;
-    await db.insert(accounts).values({
-      id: `acc_${user.id}`,
-      accountId: user.id,
-      providerId: "credential",
-      userId: user.id,
-      password: user.passwordHash,
-      createdAt: user.createdAt || now,
-      updatedAt: now,
-    });
+    await ensureCredentialAccountForUser(db, user);
   }
 }
 

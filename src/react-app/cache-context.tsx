@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Branding, Client, DashboardPayload, DocumentRecord, Job, Technician } from "../shared/types";
+import { jobsFromPayload, type JobsPagePayload } from "../shared/jobs-page";
 import { get } from "./api";
 import {
   clearAllOrgCaches,
@@ -20,7 +21,8 @@ type CacheContextValue = {
   offline: boolean;
   prefetch: () => Promise<void>;
   revalidateDashboard: () => Promise<DashboardPayload | null>;
-  revalidateJobs: () => Promise<Job[] | null>;
+  revalidateJobs: (options?: { all?: boolean; status?: string; q?: string }) => Promise<JobsPagePayload | null>;
+  loadMoreJobs: (options?: { status?: string; q?: string }) => Promise<JobsPagePayload | null>;
   revalidateClients: () => Promise<Client[] | null>;
   revalidateTechnicians: () => Promise<Technician[] | null>;
   revalidateDocuments: () => Promise<DocumentRecord[] | null>;
@@ -61,7 +63,7 @@ export function CacheProvider({ children }: { children: ReactNode }) {
     if (role === "technician") return;
     const results = await Promise.allSettled([
       get<DashboardPayload>("/api/dashboard"),
-      get<Job[]>("/api/jobs"),
+      get<JobsPagePayload>("/api/jobs?limit=50"),
       get<Client[]>("/api/clients"),
       get<Technician[]>("/api/technicians"),
       get<DocumentRecord[]>("/api/documents"),
@@ -72,10 +74,15 @@ export function CacheProvider({ children }: { children: ReactNode }) {
     commit(orgId, (current) => {
       const next = { ...current };
       if (results[0].status === "fulfilled" && !sameJson(current.dashboard, results[0].value)) next.dashboard = results[0].value;
-      if (results[1].status === "fulfilled" && !sameJson(current.jobs, results[1].value)) {
-        next.jobs = results[1].value;
-        next.jobsById = { ...current.jobsById };
-        for (const job of results[1].value) next.jobsById[job.id] = job;
+      if (results[1].status === "fulfilled") {
+        const page = results[1].value;
+        const jobs = jobsFromPayload(page);
+        if (!sameJson(current.jobs, jobs) || current.jobsNextCursor !== (page.nextCursor ?? null)) {
+          next.jobs = jobs;
+          next.jobsNextCursor = page.nextCursor ?? null;
+          next.jobsById = { ...current.jobsById };
+          for (const job of jobs) next.jobsById[job.id] = job;
+        }
       }
       if (results[2].status === "fulfilled" && !sameJson(current.clients, results[2].value)) next.clients = results[2].value;
       if (results[3].status === "fulfilled" && !sameJson(current.technicians, results[3].value)) next.technicians = results[3].value;
@@ -134,13 +141,53 @@ export function CacheProvider({ children }: { children: ReactNode }) {
         revalidate(() => get<DashboardPayload>("/api/dashboard"), (current, dashboard) =>
           sameJson(current.dashboard, dashboard) ? current : { ...current, dashboard },
         ),
-      revalidateJobs: () =>
-        revalidate(() => get<Job[]>("/api/jobs"), (current, jobs) => {
-          if (sameJson(current.jobs, jobs)) return current;
-          const jobsById = { ...current.jobsById };
-          for (const job of jobs) jobsById[job.id] = job;
-          return { ...current, jobs, jobsById };
-        }),
+      revalidateJobs: (options?: { all?: boolean; status?: string; q?: string }) =>
+        revalidate(
+          async () => {
+            const params = new URLSearchParams({ limit: "50" });
+            if (options?.status && options.status !== "all") params.set("status", options.status);
+            if (options?.q) params.set("q", options.q);
+            const first = await get<JobsPagePayload>(`/api/jobs?${params.toString()}`);
+            if (!options?.all) return first;
+            const items = [...first.items];
+            let cursor = first.nextCursor;
+            while (cursor) {
+              params.set("cursor", cursor);
+              const page = await get<JobsPagePayload>(`/api/jobs?${params.toString()}`);
+              items.push(...page.items);
+              cursor = page.nextCursor;
+            }
+            return { items, nextCursor: null };
+          },
+          (current, page) => {
+            const jobs = jobsFromPayload(page);
+            if (sameJson(current.jobs, jobs) && current.jobsNextCursor === (page.nextCursor ?? null)) return current;
+            const jobsById = { ...current.jobsById };
+            for (const job of jobs) jobsById[job.id] = job;
+            return { ...current, jobs, jobsById, jobsNextCursor: page.nextCursor ?? null };
+          },
+        ),
+      loadMoreJobs: (options?: { status?: string; q?: string }) =>
+        revalidate(
+          async () => {
+            const orgId = organizationId;
+            const cursor = orgId ? readOrgCache(orgId).jobsNextCursor : null;
+            if (!cursor) return { items: orgId ? (readOrgCache(orgId).jobs ?? []) : [], nextCursor: null };
+            const params = new URLSearchParams({ limit: "50", cursor });
+            if (options?.status && options.status !== "all") params.set("status", options.status);
+            if (options?.q) params.set("q", options.q);
+            const page = await get<JobsPagePayload>(`/api/jobs?${params.toString()}`);
+            const existing = orgId ? (readOrgCache(orgId).jobs ?? []) : [];
+            const seen = new Set(existing.map((job) => job.id));
+            return { items: [...existing, ...page.items.filter((job) => !seen.has(job.id))], nextCursor: page.nextCursor };
+          },
+          (current, page) => {
+            const jobs = jobsFromPayload(page);
+            const jobsById = { ...current.jobsById };
+            for (const job of jobs) jobsById[job.id] = job;
+            return { ...current, jobs, jobsById, jobsNextCursor: page.nextCursor ?? null };
+          },
+        ),
       revalidateClients: () =>
         revalidate(() => get<Client[]>("/api/clients"), (current, clients) =>
           sameJson(current.clients, clients) ? current : { ...current, clients },

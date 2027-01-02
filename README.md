@@ -23,7 +23,7 @@ npx wrangler d1 execute siteloop --local --file=./scripts/hemprod-seed.sql
 npm run dev
 ```
 
-The Worker also seeds Hemprod on first `/api/health` or demo sign-in if the workspace is missing.
+The Worker seeds Hemprod on demo sign-in if the workspace is missing. `/api/health` only checks D1 with `SELECT 1`.
 
 Newly signed-up workspaces open a 3-step onboarding wizard. The Hemprod demo workspace is marked `onboarding_completed` so it lands on the Dashboard. Replay onboarding or the product tour from Brand Studio or More.
 
@@ -94,9 +94,19 @@ Apply `drizzle/0005_better_auth.sql` before the new Worker starts. It adds Bette
 
 The deployed D1 database id in `wrangler.jsonc` is `677b0d5c-f7e8-4e8c-9028-065128f4589e`, matching the live `siteloop` database named in the deploy guide. Local `wrangler d1 ... --local` still uses the database name `siteloop`.
 
+## Staging and production deploys
+
+Pushes to `main` deploy **staging** (`siteloop-staging`, https://staging.siteloop.site) after a D1 Time Travel bookmark and migrations. Production releases are manual (`workflow_dispatch`, target `production`) or tag-based (`v*`). Production uses `wrangler versions upload` and a 10% then 100% rollout.
+
+Staging sets `APP_ENV=staging`. The web app, PWA and any APK pointed at staging then show a sticky **TEST COPY** banner. Production sets `APP_ENV=production` and never shows that banner. Staging public links use `https://staging.siteloop.site`.
+
+See `RELEASE.md`, `FREE-PLAN.md`, `loadtest/README.md`, and `scripts/provision-staging.sh`.
+
+Replace the staging D1 placeholder id `00000000-0000-0000-0000-000000000001` in `wrangler.jsonc` after `npx wrangler d1 create siteloop-staging`.
+
 ## GitHub Actions deploy
 
-`.github/workflows/deploy-cloudflare.yml` runs on push to `main` and on manual dispatch. It typechecks, builds, applies remote D1 migrations, and deploys the `siteloop` Worker that serves https://app.siteloop.site.
+`.github/workflows/deploy-cloudflare.yml` deploys staging on push to `main`. Production is not deployed on every `main` push.
 
 Add these repository secrets before the workflow can deploy:
 
@@ -114,7 +124,7 @@ Do not commit the token.
 
 ## Android APK
 
-`.github/workflows/build-android-apk.yml` builds a debug APK on push to `main`, on this pull request branch, on pull requests, and on manual dispatch. The artifact name is `SiteLoop-Android-APK`. The native app bundles the web UI and calls `https://app.siteloop.site` for API, cookies and files.
+`.github/workflows/build-android-apk.yml` builds a debug APK on push to `main`, on this pull request branch, on pull requests, and on manual dispatch. The artifact name is `SiteLoop-Android-APK`. The native app bundles the web UI and calls `https://app.siteloop.site` for API, cookies and files. To point a debug APK at staging, build with `VITE_API_ORIGIN=https://staging.siteloop.site`. That APK then shows the TEST COPY banner and shares staging public links.
 
 ## Tenant isolation
 

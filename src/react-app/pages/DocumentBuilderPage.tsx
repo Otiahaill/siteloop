@@ -37,7 +37,7 @@ export function DocumentBuilderPage() {
 
   useEffect(() => {
     void revalidateClients();
-    void revalidateJobs();
+    void revalidateJobs({ all: true });
   }, [revalidateClients, revalidateJobs]);
 
   useEffect(() => {
