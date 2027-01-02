@@ -153,6 +153,7 @@ export function mapDocument(row: DocumentRow, extras?: Partial<DocumentRecord>):
     technicianLead: row.technicianLead,
     clientRepresentative: row.clientRepresentative,
     lineItems: parseLineItems(row.lineItems),
+    publicToken: row.publicToken,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     ...extras,

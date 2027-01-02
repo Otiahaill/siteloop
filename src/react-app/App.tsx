@@ -21,6 +21,8 @@ import { ReviewsPage } from "./pages/ReviewsPage";
 import { FormsPage } from "./pages/FormsPage";
 import { LeadsPage } from "./pages/LeadsPage";
 import { PublicFormPage } from "./pages/PublicFormPage";
+import { PublicDocumentPage } from "./pages/PublicDocumentPage";
+import { JobProofPage } from "./pages/JobProofPage";
 import { CacheProvider } from "./cache-context";
 import { useAppIdentity } from "./app-identity";
 
@@ -47,6 +49,7 @@ function Gate() {
         <Route path="/reviews" element={<ReviewsPage />} />
         <Route path="/forms" element={<FormsPage />} />
         <Route path="/leads" element={<LeadsPage />} />
+        <Route path="/job-proof" element={<JobProofPage />} />
         <Route path="/brand" element={role === "owner" ? <BrandStudioPage /> : <Navigate to="/" replace />} />
         <Route path="/more" element={<MorePage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
@@ -63,6 +66,8 @@ export function App() {
           <Route path="/join/:token" element={<JoinPage />} />
           <Route path="/r/:token" element={<ClientReportPage />} />
           <Route path="/f/:slug" element={<PublicFormPage />} />
+          <Route path="/q/:token" element={<PublicDocumentPage />} />
+          <Route path="/i/:token" element={<PublicDocumentPage />} />
           <Route path="*" element={<Gate />} />
         </Routes>
       </CacheProvider>

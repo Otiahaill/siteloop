@@ -27,6 +27,7 @@ const desktopLinks = [
   { to: "/team", label: "Team", icon: UserPlus },
   { to: "/reviews", label: "Reviews", icon: Star },
   { to: "/forms", label: "Forms", icon: FileText },
+  { to: "/job-proof", label: "JobProof", icon: Briefcase },
   { to: "/brand", label: "Brand Studio", icon: Palette },
 ];
 

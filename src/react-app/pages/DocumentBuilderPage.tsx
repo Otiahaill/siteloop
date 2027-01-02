@@ -28,6 +28,8 @@ export function DocumentBuilderPage() {
   const [saving, setSaving] = useState(false);
   const [pdfBusy, setPdfBusy] = useState<string | null>(null);
   const [pdfNote, setPdfNote] = useState<string | null>(null);
+  const [sharePath, setSharePath] = useState("");
+  const [shareMode, setShareMode] = useState<"link" | "both" | null>(null);
   const loadedId = useRef<string | null>(id ?? null);
   const draftReady = useRef(Boolean(id && cachedDoc));
   const dirty = useRef(false);
@@ -165,6 +167,29 @@ export function DocumentBuilderPage() {
     }
   }
 
+  async function ensureShareLink() {
+    if (!id) {
+      setPdfNote("Save the document before sending a client link.");
+      return "";
+    }
+    const result = await post<{ path: string; document: DocumentRecord }>(`/api/documents/${id}/share-link`);
+    upsertDocument(result.document);
+    setDoc(result.document);
+    setSharePath(result.path);
+    return `${window.location.origin}${result.path}`;
+  }
+
+  async function shareClient(mode: "link" | "pdf" | "both") {
+    if (mode === "pdf") {
+      await runPdf("save");
+      return;
+    }
+    const url = await ensureShareLink();
+    if (!url) return;
+    setShareMode(mode);
+    if (mode === "both") await runPdf("save");
+  }
+
   async function runPdf(kind: "save" | "share" | "print") {
     if (!live) {
       setPdfNote("No preview is ready yet.");
@@ -225,6 +250,43 @@ export function DocumentBuilderPage() {
           >
             Share PDF
           </button>
+          {live.type === "quotation" || live.type === "invoice" ? (
+            <>
+              <button className="btn" type="button" onClick={() => void shareClient("link")}>
+                Send link
+              </button>
+              <button className="btn" type="button" onClick={() => void shareClient("both")}>
+                Send both
+              </button>
+            </>
+          ) : null}
+          {live.type === "quotation" && live.status === "approved" && id && (!live.jobId || ["lead", "quoted"].includes(jobs.find((job) => job.id === live.jobId)?.status ?? "lead")) ? (
+            <button
+              className="btn btn-primary"
+              type="button"
+              onClick={() => {
+                void post<{ jobId: string }>(`/api/documents/${id}/start-job`).then((result) => {
+                  navigate(`/jobs/${result.jobId}`);
+                });
+              }}
+            >
+              Start job from quote
+            </button>
+          ) : null}
+          {live.type === "invoice" && live.status !== "paid" && id ? (
+            <button
+              className="btn"
+              type="button"
+              onClick={() => {
+                void post<DocumentRecord>(`/api/documents/${id}/mark-paid`).then((invoice) => {
+                  upsertDocument(invoice);
+                  setDoc(invoice);
+                });
+              }}
+            >
+              Mark paid
+            </button>
+          ) : null}
           {live.type === "quotation" && id ? (
             <button
               className="btn"
@@ -241,6 +303,40 @@ export function DocumentBuilderPage() {
           ) : null}
         </div>
       </div>
+      {live.approval ? (
+        <p className="access-note">
+          Client {live.approval.decision}
+          {live.approval.clientName ? ` · ${live.approval.clientName}` : ""}
+          {live.approval.note ? ` · ${live.approval.note}` : ""}
+        </p>
+      ) : null}
+      {shareMode && sharePath ? (
+        <div className="card stack share-panel">
+          <strong>{shareMode === "both" ? "Send link and PDF" : "Send link"}</strong>
+          <p className="muted share-url">{window.location.origin}{sharePath}</p>
+          <div className="toolbar">
+            <a className="btn" href={`https://wa.me/?text=${encodeURIComponent(`${live.number} ${window.location.origin}${sharePath}`)}`} target="_blank" rel="noreferrer">
+              WhatsApp
+            </a>
+            <a className="btn" href={`sms:?body=${encodeURIComponent(`${live.number} ${window.location.origin}${sharePath}`)}`}>
+              SMS
+            </a>
+            <a className="btn" href={`mailto:?subject=${encodeURIComponent(live.number)}&body=${encodeURIComponent(`${live.title}\n${window.location.origin}${sharePath}`)}`}>
+              Email
+            </a>
+            <button
+              className="btn"
+              type="button"
+              onClick={() => {
+                void navigator.clipboard.writeText(`${window.location.origin}${sharePath}`);
+                setPdfNote("Link copied.");
+              }}
+            >
+              Copy link
+            </button>
+          </div>
+        </div>
+      ) : null}
       <div className="grid-2">
         <div className="card stack">
           <div className="form-grid">

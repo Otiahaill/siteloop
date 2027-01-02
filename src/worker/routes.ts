@@ -55,6 +55,16 @@ import {
   type FormsEnv,
 } from "./forms";
 import { forms, leads, organizations } from "./db/schema";
+import {
+  decidePublicDocument,
+  ensurePublicToken,
+  latestApproval,
+  markInvoicePaid,
+  publicBrandFile,
+  publicDocumentPayload,
+  startJobFromQuote,
+} from "./document-links";
+import { mapDocument } from "./db/map";
 import { acceptInvite, createInvite, listInvites, listTeam, readInvite, seatUsage } from "./team";
 
 type Db = DrizzleD1Database<Record<string, never>>;
@@ -842,6 +852,70 @@ export function registerTeamProofRoutes(app: Hono<AppEnv>, helpers: Helpers) {
       `${values.name} · ${values.phone}\n${values.service || ""}\n${values.message || ""}`,
     );
     return c.json({ ok: true, emailAlert: alert, sms: proAlertStub(org?.plan ?? "team", "sms"), whatsapp: proAlertStub(org?.plan ?? "team", "whatsapp") });
+  });
+
+  app.post("/api/documents/:id/share-link", async (c) => {
+    if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
+    const result = await ensurePublicToken(dbOf(c.env), c.get("organizationId"), c.req.param("id"));
+    if (!result) return c.json({ error: "Document not found." }, 404);
+    if ("error" in result) return c.json({ error: result.error }, 400);
+    return c.json({ token: result.token, path: result.path, document: mapDocument(result.document) });
+  });
+
+  app.get("/api/documents/:id/approval", async (c) => {
+    if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
+    const approval = await latestApproval(dbOf(c.env), c.req.param("id"));
+    return c.json(
+      approval
+        ? { decision: approval.decision, clientName: approval.clientName, note: approval.note, createdAt: approval.createdAt }
+        : null,
+    );
+  });
+
+  app.post("/api/documents/:id/start-job", async (c) => {
+    if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
+    const result = await startJobFromQuote(dbOf(c.env), c.get("organizationId"), c.req.param("id"));
+    if ("error" in result) return c.json({ error: result.error }, result.status);
+    return c.json(result);
+  });
+
+  app.post("/api/documents/:id/mark-paid", async (c) => {
+    if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
+    const result = await markInvoicePaid(dbOf(c.env), c.get("organizationId"), c.req.param("id"));
+    if ("error" in result) return c.json({ error: result.error }, result.status);
+    return c.json(mapDocument(result.document));
+  });
+
+  app.get("/api/public/documents/:token", async (c) => {
+    const payload = await publicDocumentPayload(dbOf(c.env), c.req.param("token"));
+    if (!payload) return c.json({ error: "This document link is not available." }, 404);
+    return c.json(payload);
+  });
+
+  app.get("/api/public/documents/:token/file/:kind", async (c) => {
+    const response = await publicBrandFile(dbOf(c.env), c.env, c.req.param("token"), c.req.param("kind"));
+    return response ?? c.json({ error: "Not found." }, 404);
+  });
+
+  app.post("/api/public/documents/:token/decide", async (c) => {
+    const parsed = z
+      .object({
+        decision: z.enum(["approved", "declined"]),
+        clientName: z.string().optional().default(""),
+        note: z.string().optional().default(""),
+      })
+      .safeParse(await c.req.json());
+    if (!parsed.success) return c.json({ error: "Choose approve or decline." }, 400);
+    const result = await decidePublicDocument(
+      dbOf(c.env),
+      c.env,
+      c.req.param("token"),
+      parsed.data.decision,
+      parsed.data.clientName,
+      parsed.data.note,
+    );
+    if ("error" in result) return c.json({ error: result.error }, result.status);
+    return c.json(result);
   });
 }
 
