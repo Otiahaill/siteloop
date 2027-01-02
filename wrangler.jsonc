@@ -20,12 +20,17 @@
     {
       "pattern": "app.siteloop.site",
       "custom_domain": true
+    },
+    {
+      "pattern": "admin.siteloop.site",
+      "custom_domain": true
     }
   ],
   "vars": {
     "ENVIRONMENT": "production",
     "APP_ENV": "production",
-    "BETTER_AUTH_URL": "https://app.siteloop.site"
+    "BETTER_AUTH_URL": "https://app.siteloop.site",
+    "HEMPROD_ORG_ID": "org_hemprod"
   },
   "d1_databases": [
     {
@@ -49,12 +54,17 @@
         {
           "pattern": "staging.siteloop.site",
           "custom_domain": true
+        },
+        {
+          "pattern": "admin-staging.siteloop.site",
+          "custom_domain": true
         }
       ],
       "vars": {
         "ENVIRONMENT": "staging",
         "APP_ENV": "staging",
-        "BETTER_AUTH_URL": "https://staging.siteloop.site"
+        "BETTER_AUTH_URL": "https://staging.siteloop.site",
+        "HEMPROD_ORG_ID": "org_hemprod"
       },
       "d1_databases": [
         {

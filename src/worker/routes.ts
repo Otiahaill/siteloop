@@ -623,6 +623,9 @@ export function registerTeamProofRoutes(app: Hono<AppEnv>, helpers: Helpers) {
     if (!isOffice(c.get("role"))) return c.json({ error: "Office access required." }, 403);
     const parsed = z.object({ jobId: z.string(), channel: z.enum(["whatsapp", "sms", "email", "copy"]) }).safeParse(await c.req.json());
     if (!parsed.success) return c.json({ error: "Choose a job and a share channel." }, 400);
+    const { checkLimit } = await import("./limits");
+    const reviewLimit = await checkLimit(dbOf(c.env), c.get("organizationId"), "reviewRequestsPerMonth");
+    if (!reviewLimit.ok) return c.json({ error: reviewLimit.message, upgrade: true, limit: reviewLimit }, 402);
     await recordReviewRequest(dbOf(c.env), c.get("organizationId"), parsed.data.jobId, parsed.data.channel, c.get("userId"));
     return c.json({ ok: true });
   });
@@ -705,6 +708,9 @@ export function registerTeamProofRoutes(app: Hono<AppEnv>, helpers: Helpers) {
       })
       .safeParse(await c.req.json());
     if (!parsed.success) return c.json({ error: "Give the page a title." }, 400);
+    const { checkLimit } = await import("./limits");
+    const formLimit = await checkLimit(dbOf(c.env), c.get("organizationId"), "forms");
+    if (!formLimit.ok) return c.json({ error: formLimit.message, upgrade: true, limit: formLimit }, 402);
     const stamp = nowIso();
     const id = newId("frm");
     const slug = slugifyForm(parsed.data.slug || parsed.data.title);

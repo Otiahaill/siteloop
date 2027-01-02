@@ -64,6 +64,8 @@ export async function ensureHemprodSeed(db: Db): Promise<void> {
     }
     await ensureHemprodDocuments(db);
     await ensureHemprodTeam(db);
+    const { ensureOrgPlatform } = await import("./limits");
+    await ensureOrgPlatform(db, DEMO_ORG_ID);
     return;
   }
 
@@ -526,6 +528,8 @@ export async function ensureHemprodSeed(db: Db): Promise<void> {
   ]);
 
   await ensureHemprodTeam(db);
+  const { ensureOrgPlatform } = await import("./limits");
+  await ensureOrgPlatform(db, DEMO_ORG_ID);
 }
 
 async function insertDocuments(db: Db, rows: Array<typeof documents.$inferInsert>) {

@@ -22,6 +22,7 @@
     "db:migrate:from-siteledger": "bash scripts/migrate-from-siteledger.sh siteledger siteloop",
     "deploy": "npm run build && wrangler deploy",
     "check": "npm run typecheck && npm run build",
+    "test": "node --experimental-strip-types --test tests/admin-authz.test.mjs",
     "cap:sync": "npm run build && cap sync",
     "cap:add:android": "cap add android",
     "cap:open:android": "cap open android"

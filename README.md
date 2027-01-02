@@ -108,7 +108,9 @@ Pushes to `main` deploy **staging** (`siteloop-staging`, https://staging.siteloo
 
 Staging sets `APP_ENV=staging`. The web app, PWA and any APK pointed at staging then show a sticky **TEST COPY** banner. Production sets `APP_ENV=production` and never shows that banner. Staging public links use `https://staging.siteloop.site`.
 
-See `RELEASE.md`, `FREE-PLAN.md`, `loadtest/README.md`, and `scripts/provision-staging.sh`.
+See `RELEASE.md`, `FREE-PLAN.md`, `ADMIN.md`, `loadtest/README.md`, and `scripts/provision-staging.sh`.
+
+Platform admin lives at `/admin` locally and at `admin.siteloop.site` after Access is provisioned. Grant the flag with `scripts/grant-platform-admin.mjs`.
 
 Replace the staging D1 placeholder id `00000000-0000-0000-0000-000000000001` in `wrangler.jsonc` after `npx wrangler d1 create siteloop-staging`.
 

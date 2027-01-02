@@ -29,6 +29,8 @@ export async function ensureLeedsSeed(db: Db): Promise<void> {
     if (!existing.onboardingCompleted) {
       await db.update(organizations).set({ onboardingCompleted: true }).where(eq(organizations.id, LEEDS_ORG_ID));
     }
+    const { ensureOrgPlatform } = await import("./limits");
+    await ensureOrgPlatform(db, LEEDS_ORG_ID);
     return;
   }
 
@@ -324,4 +326,6 @@ export async function ensureLeedsSeed(db: Db): Promise<void> {
     { organizationId: LEEDS_ORG_ID, kind: "job_card", nextNumber: 1 },
     { organizationId: LEEDS_ORG_ID, kind: "certificate", nextNumber: 1 },
   ]);
+  const { ensureOrgPlatform } = await import("./limits");
+  await ensureOrgPlatform(db, LEEDS_ORG_ID);
 }

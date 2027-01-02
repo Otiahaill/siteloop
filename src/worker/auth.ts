@@ -2,6 +2,7 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter";
 import { hashPassword as hashBetterPassword, verifyPassword as verifyBetterPassword } from "better-auth/crypto";
 import { organization } from "better-auth/plugins";
+import { twoFactor as twoFactorPlugin } from "better-auth/plugins/two-factor";
 import { createAccessControl } from "better-auth/plugins/access";
 import { defaultStatements } from "better-auth/plugins/organization/access";
 import { drizzle } from "drizzle-orm/d1";
@@ -12,6 +13,7 @@ import {
   invitations,
   memberships,
   organizations,
+  twoFactor,
   users,
   verifications,
 } from "./db/schema";
@@ -63,6 +65,12 @@ export type AuthEnv = Env & {
   RESEND_API_KEY?: string;
   LEAD_ALERT_FROM?: string;
   LEAD_ALERT_TO?: string;
+  CF_ACCESS_AUD?: string;
+  CF_ACCESS_TEAM_DOMAIN?: string;
+  ADMIN_DEV_BYPASS?: string;
+  PADDLE_WEBHOOK_SECRET?: string;
+  PAYSTACK_SECRET_KEY?: string;
+  HEMPROD_ORG_ID?: string;
 };
 
 export function googleConfigured(env: AuthEnv) {
@@ -92,7 +100,14 @@ export function createAuth(env: AuthEnv, request: Request) {
     secret: authSecret(env),
     baseURL: env.BETTER_AUTH_URL || url.origin,
     basePath: "/api/auth",
-    trustedOrigins: [url.origin, "https://app.siteloop.site", "https://staging.siteloop.site", ...NATIVE_ORIGINS],
+    trustedOrigins: [
+      url.origin,
+      "https://app.siteloop.site",
+      "https://staging.siteloop.site",
+      "https://admin.siteloop.site",
+      "https://admin-staging.siteloop.site",
+      ...NATIVE_ORIGINS,
+    ],
     database: drizzleAdapter(db, {
       provider: "sqlite",
       schema: {
@@ -103,6 +118,7 @@ export function createAuth(env: AuthEnv, request: Request) {
         organizations,
         memberships,
         invitation: invitations,
+        twoFactor,
       },
     }),
     emailAndPassword: {
@@ -121,6 +137,8 @@ export function createAuth(env: AuthEnv, request: Request) {
       additionalFields: {
         phone: { type: "string", required: false, defaultValue: "", input: true },
         passwordHash: { type: "string", required: false, defaultValue: "", input: false, returned: false },
+        platformAdmin: { type: "boolean", required: false, defaultValue: false, input: false },
+        twoFactorEnabled: { type: "boolean", required: false, defaultValue: false, input: false },
       },
     },
     session: {
@@ -134,6 +152,10 @@ export function createAuth(env: AuthEnv, request: Request) {
       modelName: "verification",
     },
     plugins: [
+      twoFactorPlugin({
+        issuer: "Site Loop Admin",
+        totpOptions: { digits: 6, period: 30 },
+      }),
       organization({
         ac,
         roles: {

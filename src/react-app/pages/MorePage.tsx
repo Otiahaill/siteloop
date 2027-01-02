@@ -49,6 +49,9 @@ export function MorePage() {
         <Link className="btn" to="/leads">
           Leads
         </Link>
+        <Link className="btn" to="/help">
+          Help
+        </Link>
         {role === "owner" ? (
           <Link className="btn" to="/brand">
             Brand Studio & Settings
