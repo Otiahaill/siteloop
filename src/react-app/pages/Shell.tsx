@@ -140,7 +140,7 @@ export function Shell() {
         <SyncStatusPill />
         <Outlet />
       </main>
-      <nav className="bottom-nav">
+      <nav className="bottom-nav" hidden>
         <NavLink to="/" end className={({ isActive }) => (isActive ? "active" : "")}>
           <LayoutDashboard size={18} />
           Home

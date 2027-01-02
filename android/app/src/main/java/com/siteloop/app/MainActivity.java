@@ -11,5 +11,11 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         registerPlugin(PdfOpenPlugin.class);
         registerPlugin(RecordPlugin.class);
+        if (this.bridge != null && this.bridge.getWebView() != null) {
+            this.bridge.getWebView().getSettings().setTextZoom(100);
+            this.bridge.getWebView().getSettings().setSupportZoom(true);
+            this.bridge.getWebView().getSettings().setBuiltInZoomControls(true);
+            this.bridge.getWebView().getSettings().setDisplayZoomControls(false);
+        }
     }
 }

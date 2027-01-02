@@ -1,5 +1,6 @@
 /**
- * Native-app shell behaviour: no zoom, no pull-to-refresh, no browser back/forward jumps.
+ * Native-app shell behaviour: no pull-to-refresh, no browser back/forward jumps.
+ * Pinch zoom stays available for accessibility.
  */
 
 type BackResult = "handled" | "root";
@@ -38,46 +39,7 @@ export function handleAppBack(): BackResult {
 }
 
 function installZoomGuards() {
-  const stop = (event: Event) => event.preventDefault();
-  // iOS Safari pinch gestures
-  document.addEventListener("gesturestart", stop, { passive: false });
-  document.addEventListener("gesturechange", stop, { passive: false });
-  document.addEventListener("gestureend", stop, { passive: false });
-
-  // Multi-touch pinch
-  document.addEventListener(
-    "touchmove",
-    (event) => {
-      if (event.touches.length > 1) event.preventDefault();
-    },
-    { passive: false },
-  );
-
-  // Double-tap zoom (ignore form fields so typing/caret placement still works)
-  let lastTouchEnd = 0;
-  document.addEventListener(
-    "touchend",
-    (event) => {
-      const now = Date.now();
-      const target = event.target as HTMLElement | null;
-      const editable = target?.closest("input, textarea, select, [contenteditable]");
-      if (!editable && now - lastTouchEnd <= 320) event.preventDefault();
-      lastTouchEnd = now;
-    },
-    { passive: false },
-  );
-
-  // Ctrl/⌘ + wheel zoom and keyboard zoom shortcuts
-  window.addEventListener(
-    "wheel",
-    (event) => {
-      if (event.ctrlKey) event.preventDefault();
-    },
-    { passive: false },
-  );
-  window.addEventListener("keydown", (event) => {
-    if ((event.ctrlKey || event.metaKey) && ["+", "-", "=", "0"].includes(event.key)) event.preventDefault();
-  });
+  // Pinch zoom is intentionally left enabled.
 }
 
 function inHorizontalScroller(target: EventTarget | null) {

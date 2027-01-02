@@ -11,7 +11,7 @@ const config: CapacitorConfig = {
   android: {
     allowMixedContent: false,
     backgroundColor: "#141619",
-    zoomEnabled: false,
+    zoomEnabled: true,
   },
 };
 

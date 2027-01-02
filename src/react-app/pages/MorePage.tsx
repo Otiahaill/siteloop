@@ -22,9 +22,27 @@ export function MorePage() {
         <Link className="btn" to="/">
           Dashboard
         </Link>
+        <Link className="btn" to="/jobs">
+          Jobs
+        </Link>
+        <Link className="btn" to="/documents">
+          Documents
+        </Link>
+        <Link className="btn" to="/clients">
+          Clients
+        </Link>
+        <Link className="btn" to="/crew">
+          Technicians
+        </Link>
         <Link className="btn" to="/team">
           Team & seats
         </Link>
+        <button className="btn" type="button" disabled>
+          JobProof · coming soon
+        </button>
+        <button className="btn" type="button" disabled>
+          Forms · coming soon
+        </button>
         {role === "owner" ? (
           <Link className="btn" to="/brand">
             Brand Studio & Settings

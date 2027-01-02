@@ -162,7 +162,7 @@ export function BrandStudioPage() {
               <span>Website</span>
               <input value={draft.website} onChange={(event) => setDraft({ ...draft, website: event.target.value })} />
             </label>
-            <label className="field" style={{ gridColumn: "1 / -1" }}>
+            <label className="field google-review-field" style={{ gridColumn: "1 / -1" }}>
               <span>Google review link</span>
               <input
                 value={draft.googleReviewUrl ?? ""}

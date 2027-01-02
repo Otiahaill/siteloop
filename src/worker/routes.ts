@@ -526,4 +526,19 @@ export function registerTeamProofRoutes(app: Hono<AppEnv>, helpers: Helpers) {
       : null;
     return c.json({ technician: tech ? mapTechnician(tech) : null });
   });
+
+  app.patch("/api/field/me", async (c) => {
+    const db = dbOf(c.env);
+    const org = c.get("organizationId");
+    const techId = await technicianIdForUser(db, org, c.get("userId"));
+    if (!techId) return c.json({ error: "Technician profile not found." }, 404);
+    const body = z.object({ phone: z.string().min(9) }).safeParse(await c.req.json());
+    if (!body.success) return c.json({ error: "Enter a full phone number." }, 400);
+    await db
+      .update(technicians)
+      .set({ phone: body.data.phone.trim(), updatedAt: nowIso() })
+      .where(and(eq(technicians.id, techId), eq(technicians.organizationId, org)));
+    const tech = await db.select().from(technicians).where(eq(technicians.id, techId)).get();
+    return c.json({ technician: tech ? mapTechnician(tech) : null });
+  });
 }
