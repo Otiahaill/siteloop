@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { get, patch, post } from "../api";
-import { apiUrl } from "../lib/api-base";
+import { apiUrl, publicOrigin, publicUrl } from "../lib/api-base";
 
 type FormField = { id: string; label: string; type: "text" | "tel" | "email" | "textarea"; required?: boolean };
 type FormRecord = {
@@ -40,12 +40,12 @@ export function FormsPage() {
     });
     event.currentTarget.reset();
     await load();
-    setNote(`Public page: /f/${created.slug}`);
+    setNote(`Public page: ${publicUrl(`/f/${created.slug}`)}`);
   }
 
-  const publicUrl = active ? `${window.location.origin}/f/${active.slug}` : "";
+  const pageUrl = active ? publicUrl(`/f/${active.slug}`) : "";
   const embed = active
-    ? `<iframe src="${publicUrl}" title="${active.title}" style="width:100%;min-height:720px;border:0"></iframe>\n<script src="${window.location.origin}/f/${active.slug}?embed=1"></script>`
+    ? `<iframe src="${pageUrl}" title="${active.title}" style="width:100%;min-height:720px;border:0"></iframe>\n<script src="${publicOrigin()}/f/${active.slug}?embed=1"></script>`
     : "";
 
   return (
@@ -123,9 +123,9 @@ export function FormsPage() {
           >
             Save page
           </button>
-          <label className="field"><span>Public URL</span><input readOnly value={publicUrl} /></label>
+          <label className="field"><span>Public URL</span><input readOnly value={pageUrl} /></label>
           <label className="field"><span>Embed snippet</span><textarea readOnly value={embed} /></label>
-          <a className="btn" href={publicUrl} target="_blank" rel="noreferrer">Open public page</a>
+          <a className="btn" href={pageUrl} target="_blank" rel="noreferrer">Open public page</a>
         </section>
       ) : null}
     </div>
