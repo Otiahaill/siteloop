@@ -5,6 +5,7 @@ import { newId } from "./crypto";
 import { mapBranding, mapClient, mapDocument, mapJob } from "./db/map";
 import { branding, clients, documentApprovals, documents, jobs, sequences } from "./db/schema";
 import { alertOwnerOfLead, type FormsEnv } from "./forms";
+import { storageOf, type StorageEnv } from "./storage";
 
 type Db = DrizzleD1Database<Record<string, never>>;
 
@@ -218,7 +219,7 @@ export async function markInvoicePaid(db: Db, organizationId: string, documentId
   return { document: updated! };
 }
 
-export async function publicBrandFile(db: Db, env: { UPLOADS?: R2Bucket }, token: string, kind: string) {
+export async function publicBrandFile(db: Db, env: StorageEnv, token: string, kind: string) {
   if (!["logo", "stamp", "signature"].includes(kind)) return null;
   const row = await db.select().from(documents).where(eq(documents.publicToken, token)).get();
   if (!row) return null;
@@ -234,8 +235,9 @@ export async function publicBrandFile(db: Db, env: { UPLOADS?: R2Bucket }, token
     return new Response(bytes, { headers: { "Content-Type": contentType, "Cache-Control": "public, max-age=60" } });
   }
   const key = kind === "logo" ? brand.logoKey : kind === "stamp" ? brand.stampKey : brand.signatureKey;
-  if (!key || !env.UPLOADS) return null;
-  const object = await env.UPLOADS.get(key);
+  const storage = storageOf(env);
+  if (!key || !storage) return null;
+  const object = await storage.get(key);
   if (!object) return null;
   const headers = new Headers();
   object.writeHttpMetadata(headers);

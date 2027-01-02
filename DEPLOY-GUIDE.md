@@ -32,5 +32,8 @@ npm run build
 npx wrangler deploy
 ```
 
-## 4. Next Updates
+## 4. Staging
+Provision staging with `bash scripts/provision-staging.sh`, fill in the D1 id, then let pushes to `main` deploy staging. Production stays manual. Follow `RELEASE.md`.
+
+## 5. Next Updates
 All planned next-sprint specs (Offline Sync Queue, Recycle Bin & Audit Log, Auth/Security, Multi-Team Seats & Paywall, Kenya DPA, and KRA eTIMS/OSCU) are inside the `roadmap/` folder.

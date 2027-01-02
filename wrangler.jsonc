@@ -5,6 +5,7 @@
   "compatibility_date": "2026-12-25",
   "compatibility_flags": ["nodejs_compat"],
   "upload_source_maps": true,
+  "workers_dev": true,
   "observability": {
     "enabled": true,
     "logs": { "enabled": true, "head_sampling_rate": 1 },
@@ -14,6 +15,17 @@
     "not_found_handling": "single-page-application",
     "binding": "ASSETS",
     "run_worker_first": true
+  },
+  "routes": [
+    {
+      "pattern": "app.siteloop.site",
+      "custom_domain": true
+    }
+  ],
+  "vars": {
+    "ENVIRONMENT": "production",
+    "APP_ENV": "production",
+    "BETTER_AUTH_URL": "https://app.siteloop.site"
   },
   "d1_databases": [
     {
@@ -28,5 +40,36 @@
       "binding": "UPLOADS",
       "bucket_name": "siteloop-uploads"
     }
-  ]
+  ],
+  "env": {
+    "staging": {
+      "name": "siteloop-staging",
+      "workers_dev": true,
+      "routes": [
+        {
+          "pattern": "staging.siteloop.site",
+          "custom_domain": true
+        }
+      ],
+      "vars": {
+        "ENVIRONMENT": "staging",
+        "APP_ENV": "staging",
+        "BETTER_AUTH_URL": "https://staging.siteloop.site"
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "siteloop-staging",
+          "database_id": "00000000-0000-0000-0000-000000000001",
+          "migrations_dir": "drizzle"
+        }
+      ],
+      "r2_buckets": [
+        {
+          "binding": "UPLOADS",
+          "bucket_name": "siteloop-staging-uploads"
+        }
+      ]
+    }
+  }
 }

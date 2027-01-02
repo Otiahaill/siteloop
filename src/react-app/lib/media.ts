@@ -1,5 +1,6 @@
 import { networkApi } from "../api";
 import { apiUrl } from "./api-base";
+import { beginUpload, endUpload } from "./pending-uploads";
 
 export interface MediaRecord {
   id: string;
@@ -53,8 +54,13 @@ export async function uploadMedia(
   if (opts.width) form.append("width", String(opts.width));
   if (opts.height) form.append("height", String(opts.height));
   if (opts.durationMs != null) form.append("durationMs", String(opts.durationMs));
-  const saved = await networkApi<any>(`/api/jobs/${jobId}/media`, { method: "POST", body: form });
-  return mapMediaRow(saved);
+  beginUpload();
+  try {
+    const saved = await networkApi<any>(`/api/jobs/${jobId}/media`, { method: "POST", body: form });
+    return mapMediaRow(saved);
+  } finally {
+    endUpload();
+  }
 }
 
 export async function deleteMedia(id: string): Promise<void> {

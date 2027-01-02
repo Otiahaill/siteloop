@@ -1,5 +1,6 @@
 SESSION_SECRET=replace-with-a-long-random-string
 BETTER_AUTH_SECRET=replace-with-a-long-random-string
 BETTER_AUTH_URL=http://127.0.0.1:5173
+# APP_ENV=staging
 # GOOGLE_CLIENT_ID=
 # GOOGLE_CLIENT_SECRET=

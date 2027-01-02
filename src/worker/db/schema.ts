@@ -209,6 +209,7 @@ export const jobs = sqliteTable(
     uniqueIndex("jobs_org_code").on(table.organizationId, table.code),
     index("jobs_org").on(table.organizationId),
     index("jobs_org_status").on(table.organizationId, table.status),
+    index("jobs_org_updated").on(table.organizationId, table.updatedAt),
   ],
 );
 
@@ -303,6 +304,7 @@ export const media = sqliteTable("media", {
   createdBy: text("created_by").notNull(),
 }, (table) => [
   index("media_job").on(table.jobId),
+  index("media_org").on(table.organizationId),
 ]);
 
 export const notes = sqliteTable("notes", {
@@ -314,6 +316,7 @@ export const notes = sqliteTable("notes", {
   createdBy: text("created_by").notNull(),
 }, (table) => [
   index("notes_job").on(table.jobId),
+  index("notes_org").on(table.organizationId),
 ]);
 
 export const invites = sqliteTable(
@@ -357,21 +360,25 @@ export const jobTasks = sqliteTable(
   (table) => [index("job_tasks_job").on(table.jobId), index("job_tasks_org").on(table.organizationId)],
 );
 
-export const jobProofs = sqliteTable("job_proofs", {
-  jobId: text("job_id").primaryKey(),
-  organizationId: text("organization_id").notNull(),
-  status: text("status").notNull().default("draft"),
-  workNotes: text("work_notes").notNull().default(""),
-  safetyAreaSafe: integer("safety_area_safe", { mode: "boolean" }).notNull().default(false),
-  safetyToolsAccounted: integer("safety_tools_accounted", { mode: "boolean" }).notNull().default(false),
-  submittedAt: text("submitted_at"),
-  submittedBy: text("submitted_by"),
-  approvedAt: text("approved_at"),
-  approvedBy: text("approved_by"),
-  completedOn: text("completed_on"),
-  reportToken: text("report_token"),
-  updatedAt: text("updated_at").notNull(),
-});
+export const jobProofs = sqliteTable(
+  "job_proofs",
+  {
+    jobId: text("job_id").primaryKey(),
+    organizationId: text("organization_id").notNull(),
+    status: text("status").notNull().default("draft"),
+    workNotes: text("work_notes").notNull().default(""),
+    safetyAreaSafe: integer("safety_area_safe", { mode: "boolean" }).notNull().default(false),
+    safetyToolsAccounted: integer("safety_tools_accounted", { mode: "boolean" }).notNull().default(false),
+    submittedAt: text("submitted_at"),
+    submittedBy: text("submitted_by"),
+    approvedAt: text("approved_at"),
+    approvedBy: text("approved_by"),
+    completedOn: text("completed_on"),
+    reportToken: text("report_token"),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [index("job_proofs_org").on(table.organizationId)],
+);
 
 export const jobReviews = sqliteTable(
   "job_reviews",

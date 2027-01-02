@@ -21,7 +21,7 @@ export function ClientsPage() {
 
   useEffect(() => {
     void revalidateClients();
-    void revalidateJobs();
+    void revalidateJobs({ all: true });
     void revalidateDocuments();
   }, [revalidateClients, revalidateJobs, revalidateDocuments]);
 

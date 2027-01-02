@@ -1,6 +1,9 @@
 import { Capacitor } from "@capacitor/core";
 
-export const LIVE_API_ORIGIN = "https://app.siteloop.site";
+const DEFAULT_API_ORIGIN = "https://app.siteloop.site";
+
+/** Native builds call this origin. Production APKs keep the default; staging APKs set VITE_API_ORIGIN. */
+export const LIVE_API_ORIGIN = (import.meta.env.VITE_API_ORIGIN as string | undefined)?.replace(/\/$/, "") || DEFAULT_API_ORIGIN;
 
 export function isNativeShell() {
   try {
@@ -22,7 +25,7 @@ export function publicUrl(path: string | null | undefined) {
   return `${publicOrigin()}${path.startsWith("/") ? path : `/${path}`}`;
 }
 
-/** Bundled Capacitor builds cannot call relative /api paths; send them to the live Worker. */
+/** Bundled Capacitor builds cannot call relative /api paths; send them to the configured Worker origin. */
 export function apiUrl(path: string | null | undefined) {
   if (!path) return "";
   if (!path || path.startsWith("http://") || path.startsWith("https://") || path.startsWith("data:") || path.startsWith("blob:")) {
