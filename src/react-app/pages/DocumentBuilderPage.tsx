@@ -9,6 +9,7 @@ import { DocumentPreview } from "../components/DocumentPreview";
 import { TemplatePicker } from "../components/TemplatePicker";
 import { savePdf, sharePdf, printPdf } from "../lib/pdf-actions";
 import { PdfToast } from "../components/PdfToast";
+import { publicUrl } from "../lib/api-base";
 import { useSession } from "../session";
 
 function emptyItem(): LineItem {
@@ -176,7 +177,7 @@ export function DocumentBuilderPage() {
     upsertDocument(result.document);
     setDoc(result.document);
     setSharePath(result.path);
-    return `${window.location.origin}${result.path}`;
+    return publicUrl(result.path);
   }
 
   async function shareClient(mode: "link" | "pdf" | "both") {
@@ -313,22 +314,22 @@ export function DocumentBuilderPage() {
       {shareMode && sharePath ? (
         <div className="card stack share-panel">
           <strong>{shareMode === "both" ? "Send link and PDF" : "Send link"}</strong>
-          <p className="muted share-url">{window.location.origin}{sharePath}</p>
+          <p className="muted share-url">{publicUrl(sharePath)}</p>
           <div className="toolbar">
-            <a className="btn" href={`https://wa.me/?text=${encodeURIComponent(`${live.number} ${window.location.origin}${sharePath}`)}`} target="_blank" rel="noreferrer">
+            <a className="btn" href={`https://wa.me/?text=${encodeURIComponent(`${live.number} ${publicUrl(sharePath)}`)}`} target="_blank" rel="noreferrer">
               WhatsApp
             </a>
-            <a className="btn" href={`sms:?body=${encodeURIComponent(`${live.number} ${window.location.origin}${sharePath}`)}`}>
+            <a className="btn" href={`sms:?body=${encodeURIComponent(`${live.number} ${publicUrl(sharePath)}`)}`}>
               SMS
             </a>
-            <a className="btn" href={`mailto:?subject=${encodeURIComponent(live.number)}&body=${encodeURIComponent(`${live.title}\n${window.location.origin}${sharePath}`)}`}>
+            <a className="btn" href={`mailto:?subject=${encodeURIComponent(live.number)}&body=${encodeURIComponent(`${live.title}\n${publicUrl(sharePath)}`)}`}>
               Email
             </a>
             <button
               className="btn"
               type="button"
               onClick={() => {
-                void navigator.clipboard.writeText(`${window.location.origin}${sharePath}`);
+                void navigator.clipboard.writeText(publicUrl(sharePath));
                 setPdfNote("Link copied.");
               }}
             >
