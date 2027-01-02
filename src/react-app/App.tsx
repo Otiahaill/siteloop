@@ -27,6 +27,9 @@ import { CacheProvider } from "./cache-context";
 import { useAppIdentity } from "./app-identity";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { TestCopyBanner } from "./components/TestCopyBanner";
+import { AdminApp } from "./admin/AdminApp";
+import { HelpPage } from "./pages/HelpPage";
+import { RuntimeBanners } from "./components/RuntimeBanners";
 
 function Gate() {
   const { loading, user, onboardingCompleted, branding, role } = useSession();
@@ -54,18 +57,26 @@ function Gate() {
         <Route path="/job-proof" element={<JobProofPage />} />
         <Route path="/brand" element={role === "owner" ? <BrandStudioPage /> : <Navigate to="/" replace />} />
         <Route path="/more" element={<MorePage />} />
+        <Route path="/help" element={<HelpPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>
   );
 }
 
+function isAdminSurface() {
+  const host = window.location.hostname;
+  return host === "admin.siteloop.site" || host === "admin-staging.siteloop.site" || host.startsWith("admin.") || window.location.pathname.startsWith("/admin");
+}
+
 export function App() {
+  if (isAdminSurface()) return <AdminApp />;
   return (
     <SessionProvider>
       <CacheProvider>
         <TestCopyBanner />
         <UpdateBanner />
+        <RuntimeBanners />
         <Routes>
           <Route path="/join/:token" element={<JoinPage />} />
           <Route path="/r/:token" element={<ClientReportPage />} />

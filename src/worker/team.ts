@@ -21,13 +21,15 @@ export async function seatUsage(db: Db, organizationId: string): Promise<SeatUsa
     .from(invitations)
     .where(and(eq(invitations.organizationId, organizationId), eq(invitations.status, "pending")));
   const livePending = pending.filter((row) => row.expiresAt >= nowIso());
-  const seatLimit = org?.seatLimit ?? 5;
-  const extraSeats = org?.extraSeats ?? 0;
+  const { resolvePlanLimits } = await import("./limits");
+  const resolved = await resolvePlanLimits(db, organizationId);
+  const seatLimit = resolved.limits.seats ?? org?.seatLimit ?? 5;
+  const extraSeats = resolved.extraSeats;
   return {
-    plan: org?.plan ?? "team",
+    plan: resolved.planId,
     seatLimit,
     extraSeats,
-    seatsTotal: Math.max(5, seatLimit + extraSeats),
+    seatsTotal: seatLimit,
     seatsUsed: members.length,
     pendingInvites: livePending.length,
   };

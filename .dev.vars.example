@@ -4,3 +4,10 @@ BETTER_AUTH_URL=http://127.0.0.1:5173
 # APP_ENV=staging
 # GOOGLE_CLIENT_ID=
 # GOOGLE_CLIENT_SECRET=
+# Local admin only. Never set this on staging or production.
+ADMIN_DEV_BYPASS=1
+# CF_ACCESS_AUD=
+# CF_ACCESS_TEAM_DOMAIN=yourteam.cloudflareaccess.com
+# PADDLE_WEBHOOK_SECRET=
+# PAYSTACK_SECRET_KEY=
+# HEMPROD_ORG_ID=org_hemprod

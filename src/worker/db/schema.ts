@@ -23,7 +23,23 @@ export const users = sqliteTable("users", {
   image: text("image"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull().default(""),
+  platformAdmin: integer("platform_admin", { mode: "boolean" }).notNull().default(false),
+  twoFactorEnabled: integer("two_factor_enabled", { mode: "boolean" }).notNull().default(false),
 });
+
+export const twoFactor = sqliteTable(
+  "two_factor",
+  {
+    id: text("id").primaryKey(),
+    secret: text("secret").notNull(),
+    backupCodes: text("backup_codes").notNull(),
+    userId: text("user_id").notNull(),
+    verified: integer("verified", { mode: "boolean" }).notNull().default(true),
+    failedVerificationCount: integer("failed_verification_count").notNull().default(0),
+    lockedUntil: text("locked_until"),
+  },
+  (table) => [index("two_factor_user").on(table.userId), index("two_factor_secret").on(table.secret)],
+);
 
 export const memberships = sqliteTable(
   "memberships",
@@ -490,3 +506,254 @@ export const jobReviewComments = sqliteTable(
   },
   (table) => [index("job_review_comments_review").on(table.reviewId)],
 );
+
+export const adminAuditLog = sqliteTable(
+  "admin_audit_log",
+  {
+    id: text("id").primaryKey(),
+    actorUserId: text("actor_user_id"),
+    actorEmail: text("actor_email").notNull().default(""),
+    action: text("action").notNull(),
+    targetType: text("target_type").notNull().default(""),
+    targetId: text("target_id").notNull().default(""),
+    targetLabel: text("target_label").notNull().default(""),
+    reason: text("reason").notNull().default(""),
+    beforeJson: text("before_json").notNull().default(""),
+    afterJson: text("after_json").notNull().default(""),
+    ip: text("ip").notNull().default(""),
+    userAgent: text("user_agent").notNull().default(""),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [index("admin_audit_created").on(table.createdAt), index("admin_audit_target").on(table.targetType, table.targetId)],
+);
+
+export const planCatalog = sqliteTable("plan_catalog", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  kind: text("kind").notNull().default("app"),
+  sortOrder: integer("sort_order").notNull().default(0),
+  priceGbpCents: integer("price_gbp_cents").notNull().default(0),
+  priceUsdCents: integer("price_usd_cents").notNull().default(0),
+  extraSeatGbpCents: integer("extra_seat_gbp_cents").notNull().default(0),
+  extraSeatUsdCents: integer("extra_seat_usd_cents").notNull().default(0),
+  foundingGbpCents: integer("founding_gbp_cents"),
+  foundingUsdCents: integer("founding_usd_cents"),
+  buyoutStartGbpCents: integer("buyout_start_gbp_cents"),
+  includedPlanId: text("included_plan_id"),
+  limitsJson: text("limits_json").notNull().default("{}"),
+  active: integer("active", { mode: "boolean" }).notNull().default(true),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const orgPlatform = sqliteTable(
+  "org_platform",
+  {
+    organizationId: text("organization_id").primaryKey(),
+    status: text("status").notNull().default("active"),
+    suspendedReason: text("suspended_reason").notNull().default(""),
+    country: text("country").notNull().default(""),
+    billingStatus: text("billing_status").notNull().default("trialing"),
+    billingProvider: text("billing_provider").notNull().default("manual"),
+    trialEndsAt: text("trial_ends_at"),
+    currentPeriodEnd: text("current_period_end"),
+    mrrCents: integer("mrr_cents").notNull().default(0),
+    currency: text("currency").notNull().default("GBP"),
+    paddleSubscriptionId: text("paddle_subscription_id"),
+    extraSeats: integer("extra_seats").notNull().default(0),
+    signupSource: text("signup_source").notNull().default(""),
+    lastActiveAt: text("last_active_at"),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [index("org_platform_status").on(table.status), index("org_platform_billing").on(table.billingStatus)],
+);
+
+export const orgLimitOverrides = sqliteTable("org_limit_overrides", {
+  organizationId: text("organization_id").primaryKey(),
+  limitsJson: text("limits_json").notNull().default("{}"),
+  updatedAt: text("updated_at").notNull(),
+  updatedBy: text("updated_by").notNull().default(""),
+});
+
+export const billingSubscriptions = sqliteTable(
+  "billing_subscriptions",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id").notNull(),
+    provider: text("provider").notNull(),
+    externalId: text("external_id").notNull().default(""),
+    planId: text("plan_id").notNull().default(""),
+    status: text("status").notNull().default("trialing"),
+    mrrCents: integer("mrr_cents").notNull().default(0),
+    currency: text("currency").notNull().default("GBP"),
+    trialEndsAt: text("trial_ends_at"),
+    currentPeriodEnd: text("current_period_end"),
+    rawJson: text("raw_json").notNull().default(""),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    index("billing_subscriptions_org").on(table.organizationId),
+    uniqueIndex("billing_subscriptions_ext").on(table.provider, table.externalId),
+  ],
+);
+
+export const billingEvents = sqliteTable(
+  "billing_events",
+  {
+    id: text("id").primaryKey(),
+    provider: text("provider").notNull(),
+    eventId: text("event_id").notNull(),
+    eventType: text("event_type").notNull().default(""),
+    payloadJson: text("payload_json").notNull().default(""),
+    processedAt: text("processed_at").notNull(),
+  },
+  (table) => [uniqueIndex("billing_events_provider_event").on(table.provider, table.eventId)],
+);
+
+export const retainerClients = sqliteTable(
+  "retainer_clients",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id"),
+    businessName: text("business_name").notNull(),
+    contactName: text("contact_name").notNull().default(""),
+    email: text("email").notNull().default(""),
+    phone: text("phone").notNull().default(""),
+    tier: text("tier").notNull().default("starter"),
+    foundingRate: integer("founding_rate", { mode: "boolean" }).notNull().default(false),
+    monthsSubscribed: integer("months_subscribed").notNull().default(0),
+    startedAt: text("started_at"),
+    status: text("status").notNull().default("lead"),
+    pipelineStage: text("pipeline_stage").notNull().default("lead"),
+    source: text("source").notNull().default(""),
+    notes: text("notes").notNull().default(""),
+    monthlyGbpCents: integer("monthly_gbp_cents").notNull().default(0),
+    nextInvoiceAt: text("next_invoice_at"),
+    paystackCustomerCode: text("paystack_customer_code").notNull().default(""),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [index("retainer_clients_stage").on(table.pipelineStage), index("retainer_clients_org").on(table.organizationId)],
+);
+
+export const retainerDeliverables = sqliteTable(
+  "retainer_deliverables",
+  {
+    id: text("id").primaryKey(),
+    retainerId: text("retainer_id").notNull(),
+    monthKey: text("month_key").notNull(),
+    label: text("label").notNull(),
+    done: integer("done", { mode: "boolean" }).notNull().default(false),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [index("retainer_deliverables_retainer").on(table.retainerId, table.monthKey)],
+);
+
+export const retainerInvoices = sqliteTable(
+  "retainer_invoices",
+  {
+    id: text("id").primaryKey(),
+    retainerId: text("retainer_id").notNull(),
+    amountCents: integer("amount_cents").notNull(),
+    currency: text("currency").notNull().default("GBP"),
+    status: text("status").notNull().default("draft"),
+    provider: text("provider").notNull().default("manual"),
+    externalId: text("external_id").notNull().default(""),
+    issuedAt: text("issued_at").notNull(),
+    paidAt: text("paid_at"),
+  },
+  (table) => [index("retainer_invoices_retainer").on(table.retainerId)],
+);
+
+export const supportRequests = sqliteTable(
+  "support_requests",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id").notNull(),
+    userId: text("user_id").notNull(),
+    subject: text("subject").notNull(),
+    body: text("body").notNull(),
+    status: text("status").notNull().default("open"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [index("support_requests_org").on(table.organizationId), index("support_requests_status").on(table.status)],
+);
+
+export const featureFlags = sqliteTable("feature_flags", {
+  key: text("key").primaryKey(),
+  label: text("label").notNull(),
+  description: text("description").notNull().default(""),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(false),
+  rolloutPercent: integer("rollout_percent").notNull().default(100),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const featureFlagOverrides = sqliteTable(
+  "feature_flag_overrides",
+  {
+    flagKey: text("flag_key").notNull(),
+    organizationId: text("organization_id").notNull(),
+    enabled: integer("enabled", { mode: "boolean" }).notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [uniqueIndex("feature_flag_overrides_pk").on(table.flagKey, table.organizationId)],
+);
+
+export const announcements = sqliteTable("announcements", {
+  id: text("id").primaryKey(),
+  body: text("body").notNull(),
+  audience: text("audience").notNull().default("everyone"),
+  planIdsJson: text("plan_ids_json").notNull().default("[]"),
+  countriesJson: text("countries_json").notNull().default("[]"),
+  active: integer("active", { mode: "boolean" }).notNull().default(true),
+  startsAt: text("starts_at"),
+  endsAt: text("ends_at"),
+  createdAt: text("created_at").notNull(),
+  createdBy: text("created_by").notNull().default(""),
+});
+
+export const viewAsSessions = sqliteTable(
+  "view_as_sessions",
+  {
+    id: text("id").primaryKey(),
+    actorUserId: text("actor_user_id").notNull(),
+    organizationId: text("organization_id").notNull(),
+    reason: text("reason").notNull(),
+    consent: integer("consent", { mode: "boolean" }).notNull().default(false),
+    startedAt: text("started_at").notNull(),
+    endsAt: text("ends_at").notNull(),
+    endedAt: text("ended_at"),
+  },
+  (table) => [index("view_as_sessions_actor").on(table.actorUserId)],
+);
+
+export const adminNotes = sqliteTable(
+  "admin_notes",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id").notNull(),
+    body: text("body").notNull(),
+    createdBy: text("created_by").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [index("admin_notes_org").on(table.organizationId)],
+);
+
+export const platformMetricsDaily = sqliteTable("platform_metrics_daily", {
+  day: text("day").primaryKey(),
+  requests: integer("requests").notNull().default(0),
+  errors: integer("errors").notNull().default(0),
+  sampled: integer("sampled").notNull().default(0),
+  d1Reads: integer("d1_reads").notNull().default(0),
+  d1Writes: integer("d1_writes").notNull().default(0),
+  latencyMsSum: integer("latency_ms_sum").notNull().default(0),
+  latencyCount: integer("latency_count").notNull().default(0),
+});
+
+export const deployEvents = sqliteTable("deploy_events", {
+  id: text("id").primaryKey(),
+  environment: text("environment").notNull(),
+  version: text("version").notNull().default(""),
+  notedAt: text("noted_at").notNull(),
+});
+

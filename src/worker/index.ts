@@ -24,6 +24,8 @@ import {
   sequences,
   technicians,
   users,
+  orgPlatform,
+  supportRequests,
 } from "./db/schema";
 import { hydrateJobById, listJobsPage } from "./jobs-query";
 import { technicianAssigned, technicianIdForUser } from "./proof";
@@ -31,6 +33,12 @@ import { storageOf, storedObjectResponse, verifySignedStorageRequest } from "./s
 import { isOffice, isOwner, isTechnician, technicianBlocked } from "./roles";
 import { registerTeamProofRoutes } from "./routes";
 import { DEMO_EMAIL, DEMO_PASSWORD, ensureHemprodSeed } from "./seed";
+import { registerAdminRoutes } from "./admin-routes";
+import { handlePaddleWebhook, handlePaystackWebhook } from "./billing";
+import { checkLimit, ensureOrgPlatform } from "./limits";
+import { recordRequestMetric } from "./metrics";
+import { runtimePayload } from "./runtime";
+import { activeViewAs, isMutating } from "./view-as";
 
 type AppEnv = {
   Bindings: AuthEnv;
@@ -42,6 +50,20 @@ type AppEnv = {
 };
 
 const app = new Hono<AppEnv>();
+
+app.use("*", async (c, next) => {
+  const started = Date.now();
+  await next();
+  if (!c.req.path.startsWith("/api/")) return;
+  const error = c.res.status >= 500;
+  try {
+    c.executionCtx.waitUntil(
+      recordRequestMetric(dbOf(c.env), { error, latencyMs: Date.now() - started }).catch(() => undefined),
+    );
+  } catch {
+    // Local tooling may not expose waitUntil.
+  }
+});
 
 const CONTENT_TYPES: Record<string, string> = {
   html: "text/html; charset=utf-8",
@@ -114,6 +136,7 @@ async function ensureOwnerWorkspace(env: AuthEnv, userId: string, name: string, 
     extraSeats: 0,
     createdAt,
   });
+  await ensureOrgPlatform(db, organizationId);
   await db.insert(memberships).values({
     id: newId("mem"),
     organizationId,
@@ -414,7 +437,9 @@ function isPublicApi(path: string) {
     path === "/api/config" ||
     path === "/api/storage/object" ||
     path.startsWith("/api/public/") ||
-    path.startsWith("/api/invites/")
+    path.startsWith("/api/invites/") ||
+    path.startsWith("/api/admin") ||
+    path.startsWith("/api/billing/")
   );
 }
 
@@ -425,14 +450,31 @@ app.use("/api/*", async (c, next) => {
   }
   const session = await readAppSession(c.env, c.req.raw);
   if (!session) return c.json({ error: "Sign in required." }, 401);
+  const db = dbOf(c.env);
+  const actor = await db.select().from(users).where(eq(users.id, session.userId)).get();
+  const viewAs = actor?.platformAdmin ? await activeViewAs(db, c.req.raw, session.userId) : null;
+  if (viewAs) {
+    if (isMutating(c.req.method) && c.req.path !== "/api/auth/signout" && !c.req.path.startsWith("/api/admin/")) {
+      return c.json({ error: "View-as is read-only." }, 403);
+    }
+    c.set("userId", session.userId);
+    c.set("organizationId", viewAs.organizationId);
+    c.set("role", "owner");
+    await next();
+    return;
+  }
   if (!session.organizationId) {
-    const user = await dbOf(c.env).select().from(users).where(eq(users.id, session.userId)).get();
+    const user = actor;
     if (!user) return c.json({ error: "Sign in required." }, 401);
     session.organizationId = await ensureOwnerWorkspace(c.env, user.id, user.name, user.email);
   }
   c.set("userId", session.userId);
   c.set("organizationId", session.organizationId);
-  const membership = await dbOf(c.env)
+  const platform = await db.select().from(orgPlatform).where(eq(orgPlatform.organizationId, session.organizationId)).get();
+  if (platform?.status === "suspended" && !c.req.path.startsWith("/api/support")) {
+    return c.json({ error: platform.suspendedReason || "This workspace is suspended. Contact Site Loop support." }, 403);
+  }
+  const membership = await db
     .select()
     .from(memberships)
     .where(and(eq(memberships.userId, session.userId), eq(memberships.organizationId, session.organizationId)))
@@ -451,7 +493,9 @@ app.get("/api/auth/me", async (c) => {
   const db = dbOf(c.env);
   const user = await db.select().from(users).where(eq(users.id, session.userId)).get();
   if (!user) return c.json({ error: "Sign in required." }, 401);
-  if (!session.organizationId) {
+  const viewAs = user.platformAdmin ? await activeViewAs(db, c.req.raw, user.id) : null;
+  if (viewAs) session.organizationId = viewAs.organizationId;
+  else if (!session.organizationId) {
     session.organizationId = await ensureOwnerWorkspace(c.env, user.id, user.name, user.email);
   }
   const memberRows = await db.select().from(memberships).where(eq(memberships.userId, user.id));
@@ -623,6 +667,8 @@ const clientSchema = z.object({
 app.post("/api/clients", async (c) => {
   const parsed = clientSchema.safeParse(await c.req.json());
   if (!parsed.success) return c.json({ error: "Company name is required." }, 400);
+  const clientLimit = await checkLimit(dbOf(c.env), c.get("organizationId"), "clients");
+  if (!clientLimit.ok) return c.json({ error: clientLimit.message, upgrade: true, limit: clientLimit }, 402);
   const stamp = nowIso();
   const row = {
     id: newId("cli"),
@@ -814,6 +860,8 @@ app.post("/api/jobs", async (c) => {
   const parsed = jobSchema.safeParse(await c.req.json());
   if (!parsed.success) return c.json({ error: "Job title is required." }, 400);
   const org = c.get("organizationId");
+  const jobLimit = await checkLimit(dbOf(c.env), org, "jobsPerMonth");
+  if (!jobLimit.ok) return c.json({ error: jobLimit.message, upgrade: true, limit: jobLimit }, 402);
   if (parsed.data.clientId) {
     const client = await dbOf(c.env)
       .select()
@@ -1041,6 +1089,14 @@ app.post("/api/documents", async (c) => {
   const org = c.get("organizationId");
   const refError = await assertOwnedRefs(c.env, org, parsed.data.jobId, parsed.data.clientId);
   if (refError) return c.json({ error: refError }, 400);
+  if (parsed.data.type === "quotation") {
+    const quoteLimit = await checkLimit(dbOf(c.env), org, "quotesPerMonth");
+    if (!quoteLimit.ok) return c.json({ error: quoteLimit.message, upgrade: true, limit: quoteLimit }, 402);
+  }
+  if (parsed.data.type === "invoice") {
+    const invoiceLimit = await checkLimit(dbOf(c.env), org, "invoicesPerMonth");
+    if (!invoiceLimit.ok) return c.json({ error: invoiceLimit.message, upgrade: true, limit: invoiceLimit }, 402);
+  }
   const db = dbOf(c.env);
   const brand = await db.select().from(branding).where(eq(branding.organizationId, org)).get();
   const type = parsed.data.type;
@@ -1472,6 +1528,12 @@ app.post("/api/jobs/:id/media", async (c) => {
   if (!(file instanceof File) || (!isImage && !isAudio)) return c.json({ error: "A file and a kind are required." }, 400);
   const maxBytes = isImage ? 20_000_000 : 30_000_000;
   if (file.size > maxBytes) return c.json({ error: isImage ? "Image must be under 20 MB." : "Audio must be under 30 MB." }, 413);
+  const storageLimit = await checkLimit(dbOf(c.env), org, "storageBytes", file.size);
+  if (!storageLimit.ok) return c.json({ error: storageLimit.message, upgrade: true, limit: storageLimit }, 402);
+  if (isImage) {
+    const photoLimit = await checkLimit(dbOf(c.env), org, "photosPerJob", 1, jobId);
+    if (!photoLimit.ok) return c.json({ error: photoLimit.message, upgrade: true, limit: photoLimit }, 402);
+  }
   const rawMime = (file.type || "").split(";")[0].trim().toLowerCase();
   const mime = rawMime === "audio/x-m4a" ? "audio/mp4" : rawMime === "audio/x-wav" ? "audio/wav" : rawMime;
   const allowed = isImage
@@ -1630,6 +1692,61 @@ app.get("/api/storage/object", async (c) => {
 registerTeamProofRoutes(app, {
   dbOf,
   nowIso,
+});
+
+registerAdminRoutes(app);
+
+app.post("/api/billing/paddle", async (c) => {
+  const raw = await c.req.text();
+  const result = await handlePaddleWebhook(dbOf(c.env), c.env, raw, c.req.header("Paddle-Signature"));
+  return c.json(result.body, result.status);
+});
+
+app.post("/api/billing/paystack", async (c) => {
+  const raw = await c.req.text();
+  const result = await handlePaystackWebhook(dbOf(c.env), c.env, raw, c.req.header("x-paystack-signature"));
+  return c.json(result.body, result.status);
+});
+
+app.get("/api/runtime", async (c) => {
+  const payload = await runtimePayload(dbOf(c.env), c.get("organizationId"));
+  c.header("Cache-Control", "private, max-age=30");
+  return c.json(payload);
+});
+
+app.get("/api/view-as", async (c) => {
+  const session = await readAppSession(c.env, c.req.raw);
+  if (!session) return c.json({ active: false });
+  const viewAs = await activeViewAs(dbOf(c.env), c.req.raw, session.userId);
+  if (!viewAs) return c.json({ active: false });
+  const org = await dbOf(c.env).select().from(organizations).where(eq(organizations.id, viewAs.organizationId)).get();
+  return c.json({
+    active: true,
+    readOnly: true,
+    organizationId: viewAs.organizationId,
+    name: org?.name || "",
+    reason: viewAs.reason,
+    startedAt: viewAs.startedAt,
+    endsAt: viewAs.endsAt,
+  });
+});
+
+app.post("/api/support", async (c) => {
+  const parsed = z.object({ subject: z.string().min(3), body: z.string().min(3) }).safeParse(await c.req.json());
+  if (!parsed.success) return c.json({ error: "Add a subject and a short description." }, 400);
+  const stamp = nowIso();
+  const row = {
+    id: newId("sup"),
+    organizationId: c.get("organizationId"),
+    userId: c.get("userId"),
+    subject: parsed.data.subject.trim(),
+    body: parsed.data.body.trim(),
+    status: "open",
+    createdAt: stamp,
+    updatedAt: stamp,
+  };
+  await dbOf(c.env).insert(supportRequests).values(row);
+  return c.json(row, 201);
 });
 
 app.all("/api/auth/*", async (c) => {
