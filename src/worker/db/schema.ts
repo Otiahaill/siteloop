@@ -385,6 +385,31 @@ export const jobReviews = sqliteTable(
   (table) => [index("job_reviews_job").on(table.jobId), index("job_reviews_org").on(table.organizationId)],
 );
 
+export const googleBusinessConnections = sqliteTable("google_business_connections", {
+  organizationId: text("organization_id").primaryKey(),
+  accountName: text("account_name").notNull().default(""),
+  locationName: text("location_name").notNull().default(""),
+  locationTitle: text("location_title").notNull().default(""),
+  accessTokenEnc: text("access_token_enc").notNull().default(""),
+  refreshTokenEnc: text("refresh_token_enc").notNull().default(""),
+  tokenExpiresAt: text("token_expires_at").notNull().default(""),
+  connectedBy: text("connected_by").notNull().default(""),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const reviewRequests = sqliteTable(
+  "review_requests",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id").notNull(),
+    jobId: text("job_id").notNull(),
+    channel: text("channel").notNull(),
+    createdBy: text("created_by").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [index("review_requests_job").on(table.jobId), index("review_requests_org").on(table.organizationId)],
+);
+
 export const jobReviewComments = sqliteTable(
   "job_review_comments",
   {

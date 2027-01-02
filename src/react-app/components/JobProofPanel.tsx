@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Job, JobProof, JobReview, JobTask } from "../../shared/types";
 import { PROOF_STATUS_LABEL } from "../../shared/types";
 import { patch, post } from "../api";
-import { apiUrl } from "../lib/api-base";
+import { apiUrl, publicUrl } from "../lib/api-base";
 
 export function JobProofPanel({ job, onChange }: { job: Job; onChange: (job: Job) => void }) {
   const proof = job.proof;
@@ -10,7 +10,7 @@ export function JobProofPanel({ job, onChange }: { job: Job; onChange: (job: Job
   const reviews = job.reviews ?? [];
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
-  const reportUrl = proof?.reportUrl ? `${window.location.origin}${proof.reportUrl}` : "";
+  const reportUrl = publicUrl(proof?.reportUrl);
 
   async function saveProof(patchBody: Partial<JobProof>) {
     const updated = await patch<Job>(`/api/field/jobs/${job.id}/proof`, patchBody);
@@ -100,7 +100,7 @@ export function JobProofPanel({ job, onChange }: { job: Job; onChange: (job: Job
         </button>
         {reportUrl ? (
           <>
-            <a className="btn" href={proof?.reportUrl || "#"} target="_blank" rel="noreferrer">
+            <a className="btn" href={reportUrl || "#"} target="_blank" rel="noreferrer">
               Open client report
             </a>
             <button

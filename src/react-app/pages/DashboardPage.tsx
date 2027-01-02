@@ -50,7 +50,21 @@ export function DashboardPage() {
           <p className="page-sub">Active site work, unpaid invoices and documents waiting on a client.</p>
         </div>
       </div>
-      <div className="grid-3">
+      <div className="card dash-summary">
+        <div className="dash-row">
+          <span>Active jobs on site</span>
+          <strong>{data.activeJobs}</strong>
+        </div>
+        <div className="dash-row">
+          <span>Unpaid invoices</span>
+          <strong className="mono">{formatKes(data.unpaidInvoicesCents)}</strong>
+        </div>
+        <div className="dash-row">
+          <span>Pending quotations</span>
+          <strong>{data.pendingQuotations}</strong>
+        </div>
+      </div>
+      <div className="grid-3 dash-kpis">
         <div className="card">
           <h3>ACTIVE JOBS ON SITE</h3>
           <div className="kpi">{data.activeJobs}</div>
@@ -64,7 +78,7 @@ export function DashboardPage() {
           <div className="kpi">{data.pendingQuotations}</div>
         </div>
       </div>
-      <div className="card">
+      <div className="card dash-actions">
         <h3>QUICK ACTIONS</h3>
         <div className="toolbar">
           <button className="btn btn-primary" type="button" data-tour="create-job" onClick={() => navigate("/jobs?new=1")}>
