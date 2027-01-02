@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Capacitor } from "@capacitor/core";
 import { isContactPickerSupported, parseVCard, pickPhoneContact, type PickedContact } from "../lib/contact-picker";
 import { pickNativeContact } from "../lib/contacts-native";
+import { useSession } from "../session";
 
 type FieldName = "name" | "contactPerson" | "companyName" | "email" | "address" | "phone" | "notes";
 
@@ -29,6 +30,8 @@ export function ContactPickerButton({ kind }: { kind: "client" | "technician" })
   const [primary, setPrimary] = useState("");
   const [chipHost, setChipHost] = useState<HTMLElement | null>(null);
   const [message, setMessage] = useState("");
+  const { branding } = useSession();
+  const country = branding?.country || "GB";
   const isNative = Capacitor.isNativePlatform();
   const webPicker = !isNative && isContactPickerSupported();
 
@@ -92,7 +95,7 @@ export function ContactPickerButton({ kind }: { kind: "client" | "technician" })
   async function onPick() {
     setMessage("");
     if (isNative) {
-      const outcome = await pickNativeContact();
+      const outcome = await pickNativeContact(country);
       if (outcome.status === "picked" && outcome.contact) apply(outcome.contact);
       else if (outcome.status === "denied")
         setMessage("Contacts permission is denied. Allow contacts in Settings, or type the details.");
@@ -101,7 +104,7 @@ export function ContactPickerButton({ kind }: { kind: "client" | "technician" })
     }
     if (webPicker) {
       try {
-        const contact = await pickPhoneContact();
+        const contact = await pickPhoneContact(country);
         if (contact) apply(contact);
       } catch {
         setMessage("Couldn't open contacts. You can still type the details.");
@@ -114,7 +117,7 @@ export function ContactPickerButton({ kind }: { kind: "client" | "technician" })
   async function onFile(file: File | undefined) {
     if (!file) return;
     try {
-      const contact = parseVCard(await file.text());
+      const contact = parseVCard(await file.text(), country);
       if (contact) apply(contact);
       else setMessage("That file isn't a contact card (.vcf).");
     } catch {

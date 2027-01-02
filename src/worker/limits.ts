@@ -16,6 +16,7 @@ import {
   jobs,
   media,
   memberships,
+  branding,
   orgLimitOverrides,
   orgPlatform,
   organizations,
@@ -41,9 +42,21 @@ function monthStartIso() {
 }
 
 export async function ensureOrgPlatform(db: Db, organizationId: string) {
+  const brand = await db.select().from(branding).where(eq(branding.organizationId, organizationId)).get();
   const existing = await db.select().from(orgPlatform).where(eq(orgPlatform.organizationId, organizationId)).get();
-  if (existing) return existing;
   const stamp = new Date().toISOString();
+  if (existing) {
+    const country = existing.country || brand?.country || "";
+    const currency = brand?.currency || existing.currency || "GBP";
+    if (country !== existing.country || (brand?.currency && brand.currency !== existing.currency && existing.mrrCents === 0)) {
+      await db
+        .update(orgPlatform)
+        .set({ country, currency, updatedAt: stamp })
+        .where(eq(orgPlatform.organizationId, organizationId));
+      return (await db.select().from(orgPlatform).where(eq(orgPlatform.organizationId, organizationId)).get())!;
+    }
+    return existing;
+  }
   const trialEnds = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
   await db.insert(orgPlatform).values({
     organizationId,
@@ -52,7 +65,8 @@ export async function ensureOrgPlatform(db: Db, organizationId: string) {
     billingProvider: "manual",
     trialEndsAt: trialEnds,
     mrrCents: 0,
-    currency: "GBP",
+    currency: brand?.currency || "GBP",
+    country: brand?.country || "",
     extraSeats: 0,
     signupSource: "",
     updatedAt: stamp,

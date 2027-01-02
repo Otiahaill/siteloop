@@ -1,10 +1,13 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
+import { normalizeBranding } from "../../shared/locale";
 import type { Branding } from "../../shared/types";
 import { del, patch, post } from "../api";
 import { useCache } from "../cache-context";
 import { DocumentPreview } from "../components/DocumentPreview";
+import { IdentityPaymentFields } from "../components/IdentityPaymentFields";
 import { LogoColorSwatches } from "../components/LogoColorSwatches";
+import { RegionalSettingsFields } from "../components/RegionalSettingsFields";
 import { TemplatePicker } from "../components/TemplatePicker";
 import { apiUrl } from "../lib/api-base";
 import { extractLogoColors } from "../lib/logo-colors";
@@ -16,8 +19,7 @@ export function BrandStudioPage() {
   const { branding, setBranding, refresh, setOnboardingCompleted } = useSession();
   const { preference, setPreference } = useTheme();
   const navigate = useNavigate();
-  const [draft, setDraft] = useState<Branding | null>(branding);
-  const [vatInput, setVatInput] = useState(String(branding?.vatPercent ?? 16));
+  const [draft, setDraft] = useState<Branding | null>(branding ? normalizeBranding(branding) : null);
   const { cache, revalidateDocuments, setBrandingCache } = useCache();
   const sample = cache.documents?.find((row) => row.type === "invoice") ?? cache.documents?.[0] ?? null;
   const [setupBusy, setSetupBusy] = useState(false);
@@ -27,8 +29,7 @@ export function BrandStudioPage() {
   const [savedNotice, setSavedNotice] = useState("");
 
   useEffect(() => {
-    setDraft(branding);
-    if (branding) setVatInput(String(branding.vatPercent));
+    setDraft(branding ? normalizeBranding(branding) : null);
   }, [branding]);
 
   useEffect(() => {
@@ -55,22 +56,29 @@ export function BrandStudioPage() {
       phone: draft.phone,
       email: draft.email,
       website: draft.website,
-      kraPin: draft.kraPin,
-      vatPercent: vatInput.trim() !== "" && Number.isFinite(Number(vatInput)) ? Number(vatInput) : 16,
+      vatPercent: draft.vatPercent,
       currency: draft.currency,
-      mpesaPaybill: draft.mpesaPaybill,
-      mpesaTill: draft.mpesaTill,
-      bankName: draft.bankName,
-      bankAccount: draft.bankAccount,
-      bankBranch: draft.bankBranch,
+      country: draft.country,
+      locale: draft.locale,
+      timeZone: draft.timeZone,
+      taxRegistered: draft.taxRegistered,
+      taxPricing: draft.taxPricing,
+      taxLabel: draft.taxLabel,
+      taxRates: draft.taxRates,
+      businessIds: draft.businessIds,
+      paymentMethods: draft.paymentMethods,
+      paymentTermsDays: draft.paymentTermsDays,
+      paymentTerms: draft.paymentTerms,
+      latePaymentWording: draft.latePaymentWording,
       primaryColor: draft.primaryColor,
       accentColor: draft.accentColor,
       defaultTemplate: draft.defaultTemplate,
       googleReviewUrl: draft.googleReviewUrl,
     });
-    setBranding(updated);
-    setBrandingCache(updated);
-    setDraft(updated);
+    const normalized = normalizeBranding(updated);
+    setBranding(normalized);
+    setBrandingCache(normalized);
+    setDraft(normalized);
     setSavedNotice("Branding saved.");
     window.setTimeout(() => setSavedNotice(""), 2400);
   }
@@ -170,23 +178,7 @@ export function BrandStudioPage() {
                 placeholder="https://search.google.com/local/writereview?placeid=..."
               />
             </label>
-            <label className="field">
-              <span>KRA PIN</span>
-              <input value={draft.kraPin} onChange={(event) => setDraft({ ...draft, kraPin: event.target.value })} />
-            </label>
-            <label className="field">
-              <span>Default VAT %</span>
-              <input
-                inputMode="decimal"
-                value={vatInput}
-                onChange={(event) => setVatInput(event.target.value)}
-                placeholder="16"
-              />
-            </label>
-            <label className="field">
-              <span>Currency</span>
-              <input value={draft.currency} onChange={(event) => setDraft({ ...draft, currency: event.target.value })} />
-            </label>
+            <RegionalSettingsFields draft={draft} onChange={setDraft} />
             <div className="field" style={{ gridColumn: "1 / -1" }}>
               <span>Default document template</span>
               <TemplatePicker
@@ -196,26 +188,7 @@ export function BrandStudioPage() {
                 accentColor={draft.accentColor}
               />
             </div>
-            <label className="field">
-              <span>M-Pesa Paybill</span>
-              <input value={draft.mpesaPaybill} onChange={(event) => setDraft({ ...draft, mpesaPaybill: event.target.value })} />
-            </label>
-            <label className="field">
-              <span>M-Pesa Till</span>
-              <input value={draft.mpesaTill} onChange={(event) => setDraft({ ...draft, mpesaTill: event.target.value })} />
-            </label>
-            <label className="field">
-              <span>Bank name</span>
-              <input value={draft.bankName} onChange={(event) => setDraft({ ...draft, bankName: event.target.value })} />
-            </label>
-            <label className="field">
-              <span>Bank account</span>
-              <input value={draft.bankAccount} onChange={(event) => setDraft({ ...draft, bankAccount: event.target.value })} />
-            </label>
-            <label className="field">
-              <span>Bank branch</span>
-              <input value={draft.bankBranch} onChange={(event) => setDraft({ ...draft, bankBranch: event.target.value })} />
-            </label>
+            <IdentityPaymentFields draft={draft} onChange={setDraft} />
             <label className="field">
               <span>Primary colour</span>
               <div className="color-input-row">

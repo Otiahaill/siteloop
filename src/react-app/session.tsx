@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { normalizeBranding } from "../shared/locale";
 import type { Branding, SessionUser, Workspace } from "../shared/types";
 import { ApiError, get, post } from "./api";
 import { clearAllOrgCaches } from "./cache";
@@ -54,7 +55,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [technicianId, setTechnicianId] = useState<string | null>(cached?.technicianId ?? null);
   const [onboardingCompleted, setOnboardingCompleted] = useState(cached ? Boolean(cached.onboardingCompleted) : true);
   const [workspaces, setWorkspaces] = useState<Workspace[]>(cached?.workspaces ?? []);
-  const [branding, setBranding] = useState<Branding | null>(cached?.branding ?? null);
+  const [branding, setBranding] = useState<Branding | null>(cached?.branding ? normalizeBranding(cached.branding) : null);
 
   const applyMe = (me: MeResponse) => {
     setUser(me.user);
@@ -63,7 +64,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setTechnicianId(me.technicianId ?? null);
     setOnboardingCompleted(Boolean(me.onboardingCompleted));
     setWorkspaces(me.workspaces);
-    setBranding(me.branding);
+    setBranding(me.branding ? normalizeBranding(me.branding) : null);
     writeCachedSession(me);
   };
 

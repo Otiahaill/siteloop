@@ -136,7 +136,7 @@ export const DASHBOARD_TOUR_STEPS: TourStep[] = [
   {
     id: "brand-studio",
     title: "Brand Studio & Templates",
-    body: "Set logo, colours, M-Pesa details and the default A/B/C template. Replay this tour or onboarding anytime from Brand Studio.",
+    body: "Set logo, colours, tax details, payment methods and the default A/B/C template. Replay this tour or onboarding anytime from Brand Studio.",
     selectors: ['[data-tour="brand-studio"]', '[data-tour="nav-more"]'],
   },
 ];

@@ -572,7 +572,7 @@ function ViewAsApp({ viewAs, onEnd }: { viewAs: { name: string; startedAt: strin
           <div className="sla-g3">
             <Kpi label="Active jobs" value={String(dash.activeJobs ?? 0)} />
             <Kpi label="Pending quotations" value={String(dash.pendingQuotations ?? 0)} />
-            <Kpi label="Unpaid invoices" value={money(dash.unpaidInvoicesCents ?? 0, "KES")} />
+            <Kpi label="Unpaid invoices" value={money(dash.unpaidInvoicesCents ?? 0, dash.currency || "GBP")} />
           </div>
         ) : null}
         <Card title="Jobs (read-only)">

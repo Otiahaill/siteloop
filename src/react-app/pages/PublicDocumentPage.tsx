@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import type { Branding, DocumentRecord } from "../../shared/types";
 import { DocumentPreview } from "../components/DocumentPreview";
-import { formatKes } from "../../shared/money";
+import { formatMoney } from "../../shared/money";
 import { apiUrl } from "../lib/api-base";
 import { savePdf } from "../lib/pdf-actions";
 import { PdfToast } from "../components/PdfToast";
@@ -99,22 +99,22 @@ export function PublicDocumentPage() {
           {payload.document.lineItems.map((item) => (
             <div key={item.id} className="public-line">
               <span>{item.description}</span>
-              <strong className="mono">{formatKes(Math.round(item.qty * item.rateCents), payload.branding.currency)}</strong>
+              <strong className="mono">{formatMoney(Math.round(item.qty * item.rateCents), payload.branding.currency, payload.branding.locale)}</strong>
             </div>
           ))}
           <div className="public-line">
             <span>Subtotal</span>
-            <strong className="mono">{formatKes(payload.document.subtotalCents, payload.branding.currency)}</strong>
+            <strong className="mono">{formatMoney(payload.document.subtotalCents, payload.branding.currency, payload.branding.locale)}</strong>
           </div>
           {payload.document.vatEnabled ? (
             <div className="public-line">
-              <span>VAT {payload.document.vatPercent}%</span>
-              <strong className="mono">{formatKes(payload.document.vatCents, payload.branding.currency)}</strong>
+              <span>{payload.branding.taxLabel || "Tax"} {payload.document.vatPercent}%</span>
+              <strong className="mono">{formatMoney(payload.document.vatCents, payload.branding.currency, payload.branding.locale)}</strong>
             </div>
           ) : null}
           <div className="public-line">
             <span>Total due</span>
-            <strong className="mono">{formatKes(payload.document.totalCents, payload.branding.currency)}</strong>
+            <strong className="mono">{formatMoney(payload.document.totalCents, payload.branding.currency, payload.branding.locale)}</strong>
           </div>
         </section>
         <div className="preview-shell">

@@ -62,7 +62,10 @@ export async function ensureHemprodSeed(db: Db): Promise<void> {
     if (!existing.onboardingCompleted) {
       await db.update(organizations).set({ onboardingCompleted: true }).where(eq(organizations.id, DEMO_ORG_ID));
     }
+    await ensureHemprodDocuments(db);
     await ensureHemprodTeam(db);
+    const { ensureOrgPlatform } = await import("./limits");
+    await ensureOrgPlatform(db, DEMO_ORG_ID);
     return;
   }
 
@@ -119,6 +122,53 @@ export async function ensureHemprodSeed(db: Db): Promise<void> {
     accentColor: "#D97706",
     defaultTemplate: "A",
     googleReviewUrl: "https://search.google.com/local/writereview?placeid=hemprod-demo",
+    country: "KE",
+    locale: "en-KE",
+    timeZone: "Africa/Nairobi",
+    taxRegistered: true,
+    taxPricing: "exclusive",
+    taxLabel: "VAT",
+    taxRatesJson: JSON.stringify([
+      { id: "vat-standard", label: "VAT 16%", percent: 16, kind: "standard" },
+      { id: "vat-zero", label: "Zero-rated 0%", percent: 0, kind: "zero" },
+      { id: "vat-exempt", label: "Exempt", percent: 0, kind: "exempt" },
+    ]),
+    businessIdsJson: JSON.stringify([{ id: "bid_hemprod_kra", kind: "kra_pin", label: "KRA PIN", value: "P051234567X" }]),
+    paymentMethodsJson: JSON.stringify([
+      {
+        id: "pay_hemprod_mpesa",
+        kind: "ke_mpesa_paybill",
+        label: "M-Pesa Paybill",
+        accountName: "HEMPROD",
+        bankName: "",
+        sortCode: "",
+        accountNumber: "HEMPROD",
+        routingNumber: "",
+        bsb: "",
+        paybill: "522522",
+        till: "",
+        branch: "",
+        details: "",
+      },
+      {
+        id: "pay_hemprod_bank",
+        kind: "bank",
+        label: "Equity Bank Kenya",
+        accountName: "Hemprod Engineering Services",
+        bankName: "Equity Bank Kenya",
+        sortCode: "",
+        accountNumber: "0123456789012",
+        routingNumber: "",
+        bsb: "",
+        paybill: "",
+        till: "",
+        branch: "Upper Hill",
+        details: "",
+      },
+    ]),
+    paymentTermsDays: 14,
+    paymentTerms: "Payment due within 14 days of the invoice date.",
+    latePaymentWording: "",
   });
 
   await db.insert(clients).values([
@@ -314,7 +364,7 @@ export async function ensureHemprodSeed(db: Db): Promise<void> {
   ];
   const quoteTotals = computeTotals(quoteItems, true, 16, 0);
 
-  await db.insert(documents).values([
+  await insertDocuments(db, [
     {
       id: "doc_inv_0108",
       organizationId: DEMO_ORG_ID,
@@ -334,7 +384,10 @@ export async function ensureHemprodSeed(db: Db): Promise<void> {
       subtotalCents: totals.subtotalCents,
       vatCents: totals.vatCents,
       totalCents: totals.totalCents,
-      amountInWords: amountInWords(totals.totalCents),
+      amountInWords: amountInWords(totals.totalCents, "KES"),
+      supplyDate: "2025-05-14",
+      taxPricing: "exclusive",
+      taxBreakdownJson: JSON.stringify(totals.taxBreakdown ?? []),
       notes: "Thank you for your continued partnership.",
       terms: "Payment due within 14 days. M-Pesa Paybill 522522, account HEMPROD.",
       recipientName: "BuildRight Contractors Ltd.",
@@ -365,7 +418,9 @@ export async function ensureHemprodSeed(db: Db): Promise<void> {
       subtotalCents: quoteTotals.subtotalCents,
       vatCents: quoteTotals.vatCents,
       totalCents: quoteTotals.totalCents,
-      amountInWords: amountInWords(quoteTotals.totalCents),
+      amountInWords: amountInWords(quoteTotals.totalCents, "KES"),
+      taxPricing: "exclusive",
+      taxBreakdownJson: JSON.stringify(quoteTotals.taxBreakdown ?? []),
       notes: "Price held for 30 days. Galvanising included.",
       terms: "50% mobilisation, 50% on practical completion. Validity 30 days.",
       recipientName: "Savannah Heights Developers Ltd.",
@@ -473,6 +528,179 @@ export async function ensureHemprodSeed(db: Db): Promise<void> {
   ]);
 
   await ensureHemprodTeam(db);
+  const { ensureOrgPlatform } = await import("./limits");
+  await ensureOrgPlatform(db, DEMO_ORG_ID);
+}
+
+async function insertDocuments(db: Db, rows: Array<typeof documents.$inferInsert>) {
+  for (const row of rows) {
+    const existing = await db.select({ id: documents.id }).from(documents).where(eq(documents.id, row.id)).get();
+    if (!existing) await db.insert(documents).values(row);
+  }
+}
+
+async function ensureHemprodDocuments(db: Db) {
+  const invoice = await db.select({ id: documents.id }).from(documents).where(eq(documents.id, "doc_cmp_0012")).get();
+  if (invoice) return;
+  const totals = computeTotals(invoiceItems, true, 16, 0);
+  const quoteItems: LineItem[] = [
+    { id: "q1", description: "Fabricate galvanised steel staircase, 3 flights", qty: 1, unit: "Lot", rateCents: 18_500_000 },
+    { id: "q2", description: "Site installation, balustrade and landing plates", qty: 1, unit: "Lot", rateCents: 6_400_000 },
+  ];
+  const quoteTotals = computeTotals(quoteItems, true, 16, 0);
+  await insertDocuments(db, [
+    {
+      id: "doc_inv_0108",
+      organizationId: DEMO_ORG_ID,
+      number: "INV-0108",
+      type: "invoice",
+      template: "A",
+      status: "sent",
+      jobId: "job_042",
+      clientId: "cli_buildright",
+      title: "Tax Invoice — Power Distribution Panel",
+      issueDate: "2025-05-14",
+      dueDate: "2025-05-28",
+      invoiceKind: "tax",
+      vatEnabled: 1,
+      vatPercent: 16,
+      discountCents: 0,
+      subtotalCents: totals.subtotalCents,
+      vatCents: totals.vatCents,
+      totalCents: totals.totalCents,
+      amountInWords: amountInWords(totals.totalCents, "KES"),
+      supplyDate: "2025-05-14",
+      taxPricing: "exclusive",
+      taxBreakdownJson: JSON.stringify(totals.taxBreakdown ?? []),
+      notes: "Thank you for your continued partnership.",
+      terms: "Payment due within 14 days. M-Pesa Paybill 522522, account HEMPROD.",
+      recipientName: "BuildRight Contractors Ltd.",
+      recipientAddress: "Nairobi, Kenya",
+      reference: "JOB-042 Installation of Power Distribution Panel",
+      subject: "Tax Invoice INV-0108",
+      signatoryName: "John Mains",
+      signatoryTitle: "Field Engineer",
+      lineItems: JSON.stringify(invoiceItems),
+      createdAt: "2025-05-14T09:00:00.000Z",
+      updatedAt: "2025-05-14T09:00:00.000Z",
+    },
+    {
+      id: "doc_quo_0044",
+      organizationId: DEMO_ORG_ID,
+      number: "QUO-0044",
+      type: "quotation",
+      template: "B",
+      status: "sent",
+      jobId: "job_038",
+      clientId: "cli_savannah",
+      title: "Quotation — Steel Staircase",
+      issueDate: "2025-05-08",
+      validityDate: "2025-06-07",
+      vatEnabled: 1,
+      vatPercent: 16,
+      subtotalCents: quoteTotals.subtotalCents,
+      vatCents: quoteTotals.vatCents,
+      totalCents: quoteTotals.totalCents,
+      amountInWords: amountInWords(quoteTotals.totalCents, "KES"),
+      taxPricing: "exclusive",
+      taxBreakdownJson: JSON.stringify(quoteTotals.taxBreakdown ?? []),
+      notes: "Price held for 30 days. Galvanising included.",
+      terms: "50% mobilisation, 50% on practical completion. Validity 30 days.",
+      recipientName: "Savannah Heights Developers Ltd.",
+      recipientAddress: "Kilimani, Nairobi",
+      reference: "JOB-038",
+      subject: "Quotation for steel escape staircase",
+      signatoryName: "John Mains",
+      signatoryTitle: "Field Engineer",
+      lineItems: JSON.stringify(quoteItems),
+      createdAt: "2025-05-08T09:00:00.000Z",
+      updatedAt: "2025-05-08T09:00:00.000Z",
+    },
+    {
+      id: "doc_ltr_0003",
+      organizationId: DEMO_ORG_ID,
+      number: "LTR-0003",
+      type: "letterhead",
+      template: "A",
+      status: "sent",
+      jobId: "job_042",
+      clientId: "cli_buildright",
+      title: "Shutdown window confirmation",
+      issueDate: "2025-05-13",
+      vatEnabled: 0,
+      vatPercent: 16,
+      body: "We write to confirm the agreed shutdown window for installation of the 3-phase power distribution panel at your Industrial Area yard.",
+      recipientName: "The Managing Director\nBuildRight Contractors Ltd.",
+      recipientAddress: "Nairobi, Kenya",
+      reference: "JOB-042 / LTR-0003",
+      subject: "Confirmation of shutdown window — 15 May 2025",
+      signatoryName: "John Mains",
+      signatoryTitle: "Field Engineer",
+      lineItems: "[]",
+      createdAt: "2025-05-13T09:00:00.000Z",
+      updatedAt: "2025-05-13T09:00:00.000Z",
+    },
+    {
+      id: "doc_jc_0042",
+      organizationId: DEMO_ORG_ID,
+      number: "JC-0042",
+      type: "job_card",
+      template: "C",
+      status: "approved",
+      jobId: "job_042",
+      clientId: "cli_buildright",
+      title: "Job Card — JOB-042",
+      issueDate: "2025-05-12",
+      vatEnabled: 0,
+      vatPercent: 16,
+      notes: "Materials: 3-phase panel, 50mm² XLPE, earth bar, glands, lugs.",
+      recipientName: "BuildRight Contractors Ltd.",
+      recipientAddress: "BuildRight Yard, Industrial Area, Nairobi",
+      reference: "JOB-042",
+      technicianLead: "Michael Otieno",
+      signatoryName: "John Mains",
+      signatoryTitle: "Supervisor",
+      lineItems: "[]",
+      createdAt: "2025-05-12T09:00:00.000Z",
+      updatedAt: "2025-05-12T09:00:00.000Z",
+    },
+    {
+      id: "doc_cmp_0012",
+      organizationId: DEMO_ORG_ID,
+      number: "CMP-0012",
+      type: "certificate",
+      template: "B",
+      status: "approved",
+      jobId: "job_051",
+      clientId: "cli_lakeview",
+      title: "Completion Certificate — JOB-051",
+      issueDate: "2025-05-09",
+      vatEnabled: 0,
+      vatPercent: 16,
+      recipientName: "Lakeview Medical Centre",
+      recipientAddress: "Kisumu Road, Nairobi",
+      reference: "JOB-051",
+      workCompleted: "Removed failed booster set, installed replacement duty/standby pumps, flushed lines, and commissioned automatic changeover.",
+      technicianLead: "Peter Ochieng",
+      clientRepresentative: "Dr. Faith Njeri",
+      signatoryName: "John Mains",
+      signatoryTitle: "Field Engineer",
+      lineItems: "[]",
+      createdAt: "2025-05-09T09:00:00.000Z",
+      updatedAt: "2025-05-09T09:00:00.000Z",
+    },
+  ]);
+  const seq = await db.select().from(sequences).where(eq(sequences.organizationId, DEMO_ORG_ID)).get();
+  if (!seq) {
+    await db.insert(sequences).values([
+      { organizationId: DEMO_ORG_ID, kind: "job", nextNumber: 53 },
+      { organizationId: DEMO_ORG_ID, kind: "invoice", nextNumber: 109 },
+      { organizationId: DEMO_ORG_ID, kind: "quotation", nextNumber: 45 },
+      { organizationId: DEMO_ORG_ID, kind: "letterhead", nextNumber: 4 },
+      { organizationId: DEMO_ORG_ID, kind: "job_card", nextNumber: 43 },
+      { organizationId: DEMO_ORG_ID, kind: "certificate", nextNumber: 13 },
+    ]);
+  }
 }
 
 async function insertIgnoreUser(
@@ -499,6 +727,19 @@ export async function ensureHemprodTeam(db: Db): Promise<void> {
     await db
       .update(branding)
       .set({ googleReviewUrl: "https://search.google.com/local/writereview?placeid=hemprod-demo" })
+      .where(eq(branding.organizationId, DEMO_ORG_ID));
+  }
+  if (brand && (!brand.country || brand.country === "GB") && brand.currency === "KES") {
+    await db
+      .update(branding)
+      .set({
+        country: "KE",
+        locale: "en-KE",
+        timeZone: "Africa/Nairobi",
+        taxRegistered: true,
+        taxLabel: "VAT",
+        paymentTermsDays: 14,
+      })
       .where(eq(branding.organizationId, DEMO_ORG_ID));
   }
 

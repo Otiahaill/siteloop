@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
-import { announcements, featureFlagOverrides, featureFlags, orgPlatform, organizations } from "./db/schema";
+import { announcements, branding, featureFlagOverrides, featureFlags, orgPlatform, organizations } from "./db/schema";
 import { usageSnapshot } from "./limits";
 
 type Db = DrizzleD1Database<Record<string, never>>;
@@ -33,7 +33,8 @@ export async function runtimePayload(db: Db, organizationId: string) {
   const now = new Date().toISOString();
   const rows = await db.select().from(announcements).where(eq(announcements.active, true));
   const planId = org?.plan || "team";
-  const country = platform?.country || "";
+  const brand = await db.select().from(branding).where(eq(branding.organizationId, organizationId)).get();
+  const country = brand?.country || platform?.country || "";
   const billing = platform?.billingStatus || "";
   const announcement = rows.find((row) => {
     if (row.startsAt && row.startsAt > now) return false;

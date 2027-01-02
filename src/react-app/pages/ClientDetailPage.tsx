@@ -1,7 +1,9 @@
 import { useEffect, type FormEvent } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { formatKes } from "../../shared/money";
+import { presetForCountry } from "../../shared/locale";
 import type { Client } from "../../shared/types";
+import { useOrgFormat } from "../lib/org-format";
+import { useSession } from "../session";
 import { del, patch } from "../api";
 import { useCache } from "../cache-context";
 import { JobBadge } from "../components/ui";
@@ -11,6 +13,9 @@ export function ClientDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { cache, revalidateClient, upsertClient, removeClient } = useCache();
+  const { money } = useOrgFormat();
+  const { branding } = useSession();
+  const taxIdLabel = presetForCountry(branding?.country).clientTaxIdLabel;
   const cachedClient = cache.clients?.find((item) => item.id === id) ?? null;
   const detail =
     (id && cache.clientsById[id]) ||
@@ -52,7 +57,7 @@ export function ClientDetailPage() {
         <div>
           <div className="crumbs">Clients</div>
           <h1 className="page-title">{client.companyName}</h1>
-          <p className="page-sub">Total billed {formatKes(detail.totalBilledCents)}</p>
+          <p className="page-sub">Total billed {money(detail.totalBilledCents)}</p>
         </div>
         <button
           className="btn btn-danger"
@@ -91,7 +96,7 @@ export function ClientDetailPage() {
             <input name="address" defaultValue={client.address} />
           </label>
           <label className="field">
-            <span>KRA PIN</span>
+            <span>{taxIdLabel}</span>
             <input name="kraPin" defaultValue={client.kraPin} />
           </label>
         </div>

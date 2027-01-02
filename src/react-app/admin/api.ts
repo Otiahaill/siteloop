@@ -24,7 +24,8 @@ export async function adminSend<T>(path: string, body?: unknown, method = "POST"
 }
 
 export function money(cents: number, currency = "GBP") {
-  return new Intl.NumberFormat(currency === "USD" ? "en-US" : "en-GB", { style: "currency", currency }).format(cents / 100);
+  const locale = currency === "USD" ? "en-US" : currency === "KES" ? "en-KE" : currency === "AUD" ? "en-AU" : "en-GB";
+  return new Intl.NumberFormat(locale, { style: "currency", currency }).format(cents / 100);
 }
 
 export function bytesLabel(bytes: number) {

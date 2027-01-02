@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { formatDate, formatKes } from "../../shared/money";
+import { useOrgFormat } from "../lib/org-format";
 import type { DocumentRecord, DocumentStatus, DocumentType } from "../../shared/types";
 import { DOCUMENT_STATUS_LABEL, DOCUMENT_STATUSES, DOCUMENT_TYPE_LABEL, DOCUMENT_TYPES } from "../../shared/types";
 import { patch, post } from "../api";
@@ -15,6 +15,7 @@ export function DocumentsPage() {
   const [status, setStatus] = useState<DocumentStatus | "all">("all");
   const [query, setQuery] = useState("");
   const navigate = useNavigate();
+  const { money, date } = useOrgFormat();
 
   useEffect(() => {
     void revalidateDocuments();
@@ -71,8 +72,8 @@ export function DocumentsPage() {
               <PendingSyncTag pending={isPending(doc)} />
               <div className="record-sub">{DOCUMENT_TYPE_LABEL[doc.type]}</div>
               <div className="record-foot">
-                <span className="muted">{formatDate(doc.issueDate)}</span>
-                <span className="mono">{doc.totalCents ? formatKes(doc.totalCents) : "—"}</span>
+                <span className="muted">{date(doc.issueDate)}</span>
+                <span className="mono">{doc.totalCents ? money(doc.totalCents) : "—"}</span>
               </div>
             </div>
             <span className="chevron" aria-hidden="true">
@@ -122,8 +123,8 @@ export function DocumentsPage() {
                   </select>
                   <DocBadge status={doc.status} />
                 </td>
-                <td className="mono">{doc.totalCents ? formatKes(doc.totalCents) : "—"}</td>
-                <td>{formatDate(doc.issueDate)}</td>
+                <td className="mono">{doc.totalCents ? money(doc.totalCents) : "—"}</td>
+                <td>{date(doc.issueDate)}</td>
                 <td>
                   <button
                     className="btn"

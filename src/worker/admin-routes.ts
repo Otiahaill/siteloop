@@ -321,7 +321,7 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
       const limits = await resolvePlanLimits(db, org.id);
       const retainer = await db.select().from(retainerClients).where(eq(retainerClients.organizationId, org.id)).get();
       const city = (brand?.address || "").split(",")[0] || "";
-      const country = platform.country || (brand?.currency === "USD" ? "US" : brand?.currency === "GBP" ? "UK" : brand?.currency === "KES" ? "KE" : "");
+      const country = brand?.country || platform.country || "";
       const item = {
         id: org.id,
         name: org.name,
@@ -378,7 +378,7 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
         createdAt: org.createdAt,
         address: brand?.address || "",
         currency: brand?.currency || platform.currency,
-        country: platform.country,
+        country: brand?.country || platform.country,
       },
       platform,
       team,

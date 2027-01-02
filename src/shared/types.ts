@@ -12,12 +12,69 @@ export type MemberRole = "owner" | "manager" | "technician";
 export type ProofStatus = "draft" | "submitted" | "approved";
 export type InviteRole = "manager" | "technician";
 
+export type TaxKind = "standard" | "reduced" | "zero" | "exempt" | "custom";
+export type TaxPricing = "exclusive" | "inclusive";
+export type CountryCode = "KE" | "GB" | "US" | "AU";
+
+export type TaxRate = {
+  id: string;
+  label: string;
+  percent: number;
+  kind: TaxKind;
+};
+
+export type BusinessIdKind = "company_number" | "vat" | "ein" | "abn" | "kra_pin" | "custom";
+
+export type BusinessId = {
+  id: string;
+  kind: BusinessIdKind;
+  label: string;
+  value: string;
+};
+
+export type PaymentMethodKind =
+  | "uk_bank"
+  | "us_bank"
+  | "au_bank"
+  | "ke_mpesa_paybill"
+  | "ke_mpesa_till"
+  | "bank"
+  | "custom";
+
+export type PaymentMethod = {
+  id: string;
+  kind: PaymentMethodKind;
+  label: string;
+  accountName: string;
+  bankName: string;
+  sortCode: string;
+  accountNumber: string;
+  routingNumber: string;
+  bsb: string;
+  paybill: string;
+  till: string;
+  branch: string;
+  details: string;
+};
+
+export type TaxBreakdownRow = {
+  key: string;
+  label: string;
+  percent: number;
+  kind: TaxKind;
+  netCents: number;
+  taxCents: number;
+};
+
 export type LineItem = {
   id: string;
   description: string;
   qty: number;
   unit: string;
   rateCents: number;
+  taxPercent?: number;
+  taxKind?: TaxKind;
+  taxLabel?: string;
 };
 
 export type SessionUser = {
@@ -60,6 +117,18 @@ export type Branding = {
   bankName: string;
   bankAccount: string;
   bankBranch: string;
+  country: CountryCode | string;
+  locale: string;
+  timeZone: string;
+  taxRegistered: boolean;
+  taxPricing: TaxPricing;
+  taxLabel: string;
+  taxRates: TaxRate[];
+  businessIds: BusinessId[];
+  paymentMethods: PaymentMethod[];
+  paymentTermsDays: number;
+  paymentTerms: string;
+  latePaymentWording: string;
   logoUrl: string | null;
   stampUrl: string | null;
   signatureUrl: string | null;
@@ -217,6 +286,9 @@ export type DocumentRecord = {
   vatCents: number;
   totalCents: number;
   amountInWords: string;
+  supplyDate: string | null;
+  taxPricing: TaxPricing;
+  taxBreakdown: TaxBreakdownRow[];
   notes: string;
   terms: string;
   body: string;
@@ -263,7 +335,7 @@ export const JOB_STATUS_LABEL: Record<JobStatus, string> = {
 export const DOCUMENT_TYPE_LABEL: Record<DocumentType, string> = {
   letterhead: "Official Letterhead",
   quotation: "Quotation / Estimate",
-  invoice: "Tax / Proforma Invoice",
+  invoice: "Invoice",
   job_card: "Job Card / Work Order",
   certificate: "Completion / Sign-Off Certificate",
 };

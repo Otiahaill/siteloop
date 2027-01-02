@@ -265,6 +265,7 @@ INSERT INTO feature_flags (key, label, description, enabled, rollout_percent, up
 ('admin_view_as', 'Admin view-as', 'Support access to a business, logged and read-only', 1, 100, '2027-01-02T00:00:00.000Z'),
 ('google_business', 'Google Business Profile', 'GBP connection and profile views', 0, 100, '2027-01-02T00:00:00.000Z');
 
-INSERT INTO org_platform (organization_id, status, billing_status, billing_provider, trial_ends_at, mrr_cents, currency, extra_seats, signup_source, updated_at)
-SELECT id, 'active', CASE WHEN plan = 'free' THEN 'free' ELSE 'trialing' END, 'manual', NULL, 0, 'GBP', extra_seats, '', created_at
-FROM organizations;
+INSERT INTO org_platform (organization_id, status, billing_status, billing_provider, trial_ends_at, mrr_cents, currency, country, extra_seats, signup_source, updated_at)
+SELECT o.id, 'active', CASE WHEN o.plan = 'free' THEN 'free' ELSE 'trialing' END, 'manual', NULL, 0, COALESCE(b.currency, 'GBP'), COALESCE(b.country, ''), o.extra_seats, '', o.created_at
+FROM organizations o
+LEFT JOIN branding b ON b.organization_id = o.id;
